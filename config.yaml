@@ -28,7 +28,8 @@ cortes:
   # Áreas em fração do quadro [x0, y0, x1, y1] (0,0 = canto sup. esquerdo; 1,1 = inf. direito).
   # Se o layout da live for sempre igual, preencha aqui; senão o Claude define por vídeo na revisão.
   ignorar: []                 # ex: [[0.0, 0.0, 0.30, 0.35]] = projeção no canto sup. esquerdo
-  libras: null                # ex: [0.72, 0.40, 1.0, 1.0] = intérprete -> vira quadrinho no vertical
+  libras: null                # ex: [0.72, 0.40, 1.0, 1.0] = área do intérprete (o detector não segue ninguém ali)
+  libras_quadrinho: false     # true = também mostra o intérprete num quadrinho no vertical (padrão: não, cortes já têm legenda)
   crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
   marca: ""                   # texto fixo no topo (vazio = nada no topo)
   pesos:                      # peso de cada critério na nota do corte

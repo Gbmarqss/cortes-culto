@@ -49,7 +49,8 @@ Numa live completa, a `pregacao` normalmente começa depois do louvor/avisos/ofe
 (`ffmpeg -ss T -i entrada/X -frames:v 1 -vf scale=640:-1 f.png` e leia a imagem). Se houver intérprete de Libras,
 projeção/telão, PiP ou outra pessoa fixa no quadro, marque as áreas em fração do quadro [x0,y0,x1,y1]:
 - `"ignorar": [[...]]` = projeção, telão, plateia — o detector não segue ninguém ali.
-- `"libras": [...]` = área do intérprete — já é ignorada E vira quadrinho no canto do vertical (acessibilidade).
+- `"libras": [...]` = área do intérprete — só é ignorada pelo detector. NÃO vira quadrinho no vertical (os cortes já têm legenda);
+  pra ligar o quadrinho: `"libras_quadrinho": true` no revisao.json ou `cortes.libras_quadrinho` no config.
 Marque justo: se o pregador entrar numa área ignorada, ele some do detector (câmera fica parada).
 Se o layout da igreja for fixo, sugira ao usuário gravar essas áreas no `config.yaml` (`cortes.ignorar`/`cortes.libras`).
 
