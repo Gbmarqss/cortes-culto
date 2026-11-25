@@ -91,3 +91,14 @@ legenda:                      # só nos verticais (o YouTube recebe .srt separad
   cor: "FFFFFF"               # RRGGBB
   destaque: "FFE066"          # palavra falada no momento (amarelo suave)
   hashtags: "#pregacao #fe #jesus #igreja #palavradedeus"
+
+# Descrição do vídeo completo no YouTube: resumo + texto base + pregador + capítulos + rodapé + hashtags.
+# Linhas com valor vazio são omitidas.
+publicacao:
+  pregador: "Pr. José Paulo – PIB Madureira"
+  cultos: "Domingo 10h30 e 19h | Quarta 20h (Quarta do Renovo)"
+  endereco: "R. Andrade Pinto, 28 – Madureira, Rio de Janeiro"
+  site: ""                    # PREENCHER: link completo do site da igreja
+  pix: "Pix (CNPJ): 34.107.987/0001-60"
+  whatsapp: ""                # PREENCHER: link completo wa.me/... para quem vem pela primeira vez
+  hashtags_youtube: "#pregação #pibmadureira"   # o Claude acrescenta 2 do tema (ex.: #reforma #graça)

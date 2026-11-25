@@ -166,10 +166,16 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     transcrever.srt(pal_preg, pasta / "transcricao_revisada.srt")
     transcrever.texto_corrido(pal_preg, pasta / "transcricao.txt")
 
-    if youtube and ed.get("gerar_editada", True) and segs_yt:
-        out = pasta / "pregacao_youtube.mp4"
+    # capítulos do YouTube: tempo do original -> tempo no vídeo editado (vale também com --so-cortes)
+    capitulos = []
+    if segs_yt:
         ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
         mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
+        for cap in (rev.get("editada") or {}).get("capitulos", []):
+            capitulos.append((mapa_y(max(_tempo(cap["inicio"]), ini_p)) or 0.0, cap["titulo"]))
+
+    if youtube and ed.get("gerar_editada", True) and segs_yt:
+        out = pasta / "pregacao_youtube.mp4"
         T = mapa_y.total
         print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
         f = ed.get("fade", 0.6)
@@ -234,16 +240,46 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
         w = csv.DictWriter(f, fieldnames=list(linhas[0]) if linhas else ["arquivo"], delimiter=";")
         w.writeheader()
         w.writerows(linhas)
-    _publicacao(pasta / "publicacao.md", rev.get("editada"), linhas)
+    _publicacao(pasta / "publicacao.md", rev.get("editada"), linhas, cfg.get("publicacao", {}), capitulos)
     print(f"== Pronto: {pasta}", flush=True)
     return linhas
 
 
-def _publicacao(caminho, editada, linhas):
+def _mmss(t):
+    t = int(round(t))
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60:02d}:{t % 60:02d}"
+
+
+def descricao_youtube(editada, pub, capitulos):
+    """Resumo + texto base + pregador + capítulos + rodapé da igreja + hashtags."""
+    p = []
+    p.append(editada.get("descricao", "").strip())
+    if editada.get("texto_base"):
+        p.append(f"📖 Texto base: {editada['texto_base']}")
+    pregador = editada.get("pregador") or pub.get("pregador")
+    if pregador:
+        p.append(f"🎤 {pregador}")
+    cab = "\n".join(x for x in p[1:] if x)
+    blocos = [p[0], cab]
+    if capitulos:
+        caps = [(0.0, capitulos[0][1])] + capitulos[1:] if capitulos[0][0] > 0.5 else capitulos
+        blocos.append("Nesta mensagem:\n" + "\n".join(f"{_mmss(t)} {nome}" for t, nome in caps))
+    rodape = []
+    for chave, emoji, rot in (("cultos", "📍", "Cultos: "), ("endereco", "📍", ""), ("site", "🌐", ""),
+                              ("pix", "💛", "Dízimos e ofertas – "), ("whatsapp", "🙋", "Primeira vez? Fale com a gente no WhatsApp: ")):
+        if pub.get(chave):
+            rodape.append(f"{emoji} {rot}{pub[chave]}")
+    blocos.append("\n".join(rodape))
+    tags = " ".join(x for x in (editada.get("hashtags"), pub.get("hashtags_youtube")) if x)
+    blocos.append(tags)
+    return "\n\n".join(b for b in blocos if b)
+
+
+def _publicacao(caminho, editada, linhas, pub=None, capitulos=None):
     md = ["# Textos pra publicar", ""]
     if editada:
         md += ["## Pregação completa (YouTube) — pregacao_youtube.mp4 + legenda pregacao_youtube.srt", f"**Título:** {editada.get('titulo', '')}", "",
-               editada.get("descricao", ""), ""]
+               descricao_youtube(editada, pub or {}, capitulos or []), ""]
     for l in linhas:
         md += [f"## {l['arquivo']}  ({l['inicio']}–{l['fim']}, {l['duracao_s']}s)",
                f"**Título:** {l['titulo']}", "", l["descricao"], ""]

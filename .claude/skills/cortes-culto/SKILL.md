@@ -69,8 +69,10 @@ Escreva `saida/<nome>/revisao.json`:
 - Cortes: 4-8 por pregação, 30-60s, começam com frase forte/pergunta e fecham uma ideia completa, sem depender do contexto.
 - NÃO usar `texto_tela` (usuário não quer título em cima do vídeo; vai na descrição).
 - Opcionais: `"legenda": false` (vídeo já tem legenda gravada), `"formato": "blur"` (se o pregador não aparece/tela é slide).
-- Descrição do YouTube: resumo da mensagem + referência bíblica + capítulos (`00:00 Título`) com tempos do vídeo editado
-  (converta com `saida/<nome>/pregacao_youtube.srt` depois de finalizar, ou omita capítulos).
+- Descrição do YouTube (modelo da igreja, montado pelo script): em `editada` ponha `descricao` (só o resumo), `texto_base`,
+  `hashtags` (2 do tema) e `capitulos: [{"inicio": "h:mm:ss" do ORIGINAL, "titulo": "..."}]` (4-8 temas da pregação; o script converte
+  pro tempo do vídeo editado). Rodapé (pregador, cultos, endereço, site, Pix, WhatsApp) vem de `publicacao:` no config.yaml;
+  `site` e `whatsapp` estão vazios (omitidos) até o usuário passar os links completos.
 
 ## 4. Finalizar
 ```bash
