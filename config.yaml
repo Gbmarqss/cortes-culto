@@ -11,7 +11,10 @@ transcricao:
 
 edicao:
   gerar_editada: true         # gera a pregação inteira sem os silêncios
-  pausa_max: 1.2              # silêncio maior que isso (s) é cortado
+  pausa_max: 1.0              # verticais: silêncio maior que isso (s) é cortado
+  pausa_max_youtube: 2.0      # YouTube: só corta pausa longa (fica natural)
+  fade: 0.6                   # fade de entrada/saída no vídeo do YouTube (s)
+  crf_youtube: 20             # qualidade do YouTube (menor = melhor/maior)
   folga: 0.25                 # respiro mantido antes/depois da fala (s)
   fps: 30
   loudness: -14               # LUFS (padrão de rede social)
@@ -21,9 +24,9 @@ cortes:
   duracao_min: 25             # segundos
   duracao_max: 60
   separacao_min: 30           # distância mínima entre cortes (s)
-  formato: "blur"             # blur = vídeo inteiro com fundo desfocado | crop = recorta o centro e preenche a tela
+  formato: "pessoa"           # pessoa = segue o pregador em tela cheia | blur = vídeo inteiro + fundo desfocado | crop = centro fixo
   crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
-  marca: ""                   # texto fixo no topo, ex: "Pr. João • Igreja Vida"
+  marca: ""                   # texto fixo no topo (vazio = nada no topo)
   pesos:                      # peso de cada critério na nota do corte
     palavras: 0.35
     energia: 0.25
@@ -72,12 +75,14 @@ cortes:
     - "talvez voce"
     - "olha so"
 
-legenda:
-  ativa: true                # false quando o vídeo já vem com legenda gravada na imagem
+legenda:                      # só nos verticais (o YouTube recebe .srt separado)
+  ativa: true
   fonte: "DejaVu Sans"
-  tamanho: 84
-  palavras_por_bloco: 3
-  maiusculas: true
+  tamanho: 58                 # discreta (antes 84)
+  contorno: 3
+  altura: 360                 # distância da borda de baixo (px de 1920)
+  palavras_por_bloco: 4
+  maiusculas: false
   cor: "FFFFFF"               # RRGGBB
-  destaque: "FFD400"          # palavra falada no momento
+  destaque: "FFE066"          # palavra falada no momento (amarelo suave)
   hashtags: "#pregacao #fe #jesus #igreja #palavradedeus"

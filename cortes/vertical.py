@@ -20,7 +20,8 @@ def gerar_ass(palavras, mapa, caminho, cfg_leg, formato, marca="", duracao=None)
     """palavras em tempo original; mapa converte pro tempo do corte."""
     blur = formato == "blur"
     # blur: legenda logo abaixo do vídeo central; crop: terço inferior
-    al_leg, mv_leg = (8, 1330) if blur else (2, 420)
+    al_leg, mv_leg = (8, 1330) if blur else (2, cfg_leg.get("altura", 380))
+    contorno = cfg_leg.get("contorno", 4)
     branco, destaque = _cor_ass(cfg_leg["cor"]), _cor_ass(cfg_leg["destaque"])
     cab = f"""[Script Info]
 ScriptType: v4.00+
@@ -30,7 +31,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Leg,{cfg_leg['fonte']},{cfg_leg['tamanho']},{branco},{branco},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,7,3,{al_leg},60,60,{mv_leg},1
+Style: Leg,{cfg_leg['fonte']},{cfg_leg['tamanho']},{branco},{branco},&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,{contorno},{max(1, contorno // 2)},{al_leg},60,60,{mv_leg},1
 Style: Marca,{cfg_leg['fonte']},54,&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,1,4,2,8,60,60,{420 if blur else 160},1
 
 [Events]
@@ -67,8 +68,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f.write(cab + "\n".join(linhas) + "\n")
 
 
-def cadeia(formato, ass_path, crop_x=0.5):
-    ass = str(ass_path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+def _esc_caminho(p):
+    return str(p).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def cadeia(formato, ass_path, crop_x=0.5, cmds=None, cw=None, x0=0):
+    ass = _esc_caminho(ass_path)
+    if formato == "pessoa":
+        return (f"[v0]sendcmd=f='{_esc_caminho(cmds)}',crop@enq=w={cw}:h=ih:x={x0}:y=0,"
+                f"scale=1080:1920:flags=lanczos,setsar=1,ass='{ass}',format=yuv420p[v]")
     if formato == "crop":
         return (f"[v0]scale=1080:1920:force_original_aspect_ratio=increase,"
                 f"crop=1080:1920:(iw-1080)*{crop_x}:(ih-1920)/2,ass='{ass}',format=yuv420p[v]")

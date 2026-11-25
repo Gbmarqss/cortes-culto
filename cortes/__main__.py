@@ -33,6 +33,7 @@ def main():
     ap.add_argument("alvo", help="vídeo (ou id do Drive em 'baixar')")
     ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
     ap.add_argument("--revisao")
+    ap.add_argument("--so-cortes", action="store_true", help="refaz só os verticais")
     ap.add_argument("--saida", default=str(RAIZ / "saida"))
     ap.add_argument("--config", default=str(RAIZ / "config.yaml"))
     a = ap.parse_args()
@@ -47,7 +48,7 @@ def main():
         pipeline.preparar(a.alvo, pasta, cfg)
     elif a.etapa == "finalizar":
         rev = a.revisao or (pasta / "revisao.json" if (pasta / "revisao.json").exists() else None)
-        pipeline.finalizar(a.alvo, pasta, cfg, rev)
+        pipeline.finalizar(a.alvo, pasta, cfg, rev, youtube=not a.so_cortes)
     else:
         pipeline.processar(a.alvo, pasta, cfg)
 

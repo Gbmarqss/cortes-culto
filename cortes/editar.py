@@ -68,7 +68,7 @@ def _expr(segs, fps):
 
 
 def renderizar(video, segs, saida, cfg_ed, cadeia_video="[v0]format=yuv420p[v]",
-               ss=None, t=None, crf=21):
+               ss=None, t=None, crf=21, audio_extra=""):
     """Renderiza só os `segs` do vídeo (tempos relativos a `ss`), com loudness normalizado.
     `cadeia_video` recebe [v0] e deve produzir [v] (ex: formato vertical + legenda)."""
     fps = cfg_ed["fps"]
@@ -77,7 +77,8 @@ def renderizar(video, segs, saida, cfg_ed, cadeia_video="[v0]format=yuv420p[v]",
     grafo = (
         f"[0:v]fps={fps},select='{sel}',setpts=N/{fps}/TB[v0];\n{cadeia_video};\n"
         f"[0:a]aresample=48000,asetnsamples=n={spf}:p=0,aselect='{sel}',asetpts=N/SR/TB,"
-        f"loudnorm=I={cfg_ed['loudness']}:TP=-1.5:LRA=11,aresample=48000[a]"
+        f"loudnorm=I={cfg_ed['loudness']}:TP=-1.5:LRA=11,aresample=48000"
+        + (f",{audio_extra}" if audio_extra else "") + "[a]"
     )
     script = Path(saida).with_suffix(".filtro.txt")
     script.write_text(grafo, encoding="utf-8")

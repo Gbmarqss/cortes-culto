@@ -11,7 +11,7 @@ import csv
 import re
 from pathlib import Path
 
-from . import editar, selecionar, transcrever, vertical
+from . import editar, enquadrar, selecionar, transcrever, vertical
 from .util import duracao, hms, ler_json, normalizar, salvar_json, slug
 
 
@@ -78,11 +78,35 @@ def _revisao_base(palavras, cands, dur, caminho, bloco=20):
             atual, ini = [], None
     if atual:
         linhas.append(_linha(atual, ini))
-    # buracos sem fala longos (louvor sem letra reconhecida, intervalo…)
+    linhas = _agrupar_louvor(linhas)
     linhas += ["", "# candidatos automáticos (nota | inicio-fim | abertura)"]
     for c in sorted(cands, key=lambda x: x["s"]):
         linhas.append(f"{c['nota']:5.1f} | {hms(c['s'])}-{hms(c['e'])} | {c['abertura'][:80]}")
     Path(caminho).write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
+def _agrupar_louvor(linhas):
+    """Junta linhas seguidas de baixa confiança (louvor/música) numa só: economiza token."""
+    out, grupo = [], []
+
+    def fecha():
+        if len(grupo) >= 3:
+            ini = grupo[0].split("]")[0] + "]"
+            fim = grupo[-1].split("]")[0].lstrip("[")
+            amostra = grupo[0].split("⚠", 1)[-1].strip()[:70]
+            out.append(f"{ini} ♪ até {fim}: provável louvor/música ({len(grupo)} blocos) — \"{amostra}…\"")
+        else:
+            out.extend(grupo)
+        grupo.clear()
+
+    for l in linhas:
+        if " ⚠ " in l:
+            grupo.append(l)
+        else:
+            fecha()
+            out.append(l)
+    fecha()
+    return out
 
 
 def _linha(ws, ini):
@@ -119,7 +143,7 @@ def aplicar_correcoes(palavras, correcoes):
     return out
 
 
-def finalizar(video, pasta, cfg, revisao=None):
+def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     video = str(Path(video).resolve())
     pasta, tmp, wav, tj = _paths(pasta)
     (pasta / "cortes").mkdir(exist_ok=True)
@@ -133,18 +157,28 @@ def finalizar(video, pasta, cfg, revisao=None):
         ini_p, fim_p = _tempo(rev["pregacao"]["inicio"]), _tempo(rev["pregacao"]["fim"])
     pal_preg = [w for w in palavras if ini_p <= w["s"] < fim_p]
 
+    # YouTube: pausas cortadas com mais calma (fica natural); verticais: corte seco
+    pausa_yt = ed.get("pausa_max_youtube", ed["pausa_max"])
+    segs_yt = editar.segmentos_fala(pal_preg, dur, pausa_yt, ed["folga"], ed["fps"])
     segs = editar.segmentos_fala(pal_preg, dur, ed["pausa_max"], ed["folga"], ed["fps"])
     mapa = editar.Mapa(segs)
-    print(f"== Pregação {hms(ini_p)}–{hms(fim_p)}: {hms(fim_p - ini_p)} -> {hms(mapa.total)} "
-          f"de fala ({len(segs)} trechos)", flush=True)
+    print(f"== Pregação {hms(ini_p)}–{hms(fim_p)}: {hms(fim_p - ini_p)} de vídeo", flush=True)
     transcrever.srt(pal_preg, pasta / "transcricao_revisada.srt")
     transcrever.texto_corrido(pal_preg, pasta / "transcricao.txt")
 
-    if ed.get("gerar_editada", True):
-        out = pasta / "pregacao_editada.mp4"
-        print("== Renderizando pregação editada…", flush=True)
-        editar.renderizar(video, segs, str(out), ed, crf=22)
-        transcrever.srt(pal_preg, pasta / "pregacao_editada.srt", mapear=mapa)
+    if youtube and ed.get("gerar_editada", True) and segs_yt:
+        out = pasta / "pregacao_youtube.mp4"
+        ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
+        mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
+        T = mapa_y.total
+        print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
+        f = ed.get("fade", 0.6)
+        editar.renderizar(video, sub_y, str(out), ed,
+                          f"[v0]fade=in:st=0:d={f},fade=out:st={max(T - f, 0):.2f}:d={f},format=yuv420p[v]",
+                          ss=ini_y, t=sub_y[-1][1] + 0.1, crf=ed.get("crf_youtube", 20),
+                          audio_extra=f"afade=in:st=0:d={f},afade=out:st={max(T - f, 0):.2f}:d={f}")
+        # legenda separada: sobe no YouTube como arquivo (não fica gravada na imagem)
+        transcrever.srt(pal_preg, pasta / "pregacao_youtube.srt", mapear=mapa_y)
 
     # cortes: os do Claude (revisao.json) ou os automáticos
     if rev.get("cortes"):
@@ -172,10 +206,18 @@ def finalizar(video, pasta, cfg, revisao=None):
         mapa_c = editar.Mapa(sub, deslocamento=ini)
         topo = c.get("texto_tela") or ct.get("marca", "")
         ass = tmp / f"{nome}.ass"
-        vertical.gerar_ass(ws if rev.get("legenda", lg.get("ativa", True)) else [], mapa_c, ass, lg, ct["formato"], topo, mapa_c.total)
+        formato = rev.get("formato", ct["formato"])
+        vertical.gerar_ass(ws if rev.get("legenda", lg.get("ativa", True)) else [], mapa_c, ass,
+                           lg, formato, topo, mapa_c.total)
         print(f"== Corte {n}: {hms(c['s'])}–{hms(c['e'])} ({mapa_c.total:.0f}s)", flush=True)
+        extra = {}
+        if formato == "pessoa":
+            traj, iw, ih = enquadrar.trajetoria(video, ini, sub[-1][1] + 0.1, ed["fps"])
+            cmds = tmp / f"{nome}.cmd"
+            cw, x0 = enquadrar.comandos(traj, iw, ih, mapa_c, ini, cmds)
+            extra = {"cmds": cmds, "cw": cw, "x0": x0}
         editar.renderizar(video, sub, str(pasta / "cortes" / f"{nome}.mp4"), ed,
-                          vertical.cadeia(ct["formato"], ass, ct.get("crop_x", 0.5)),
+                          vertical.cadeia(formato, ass, ct.get("crop_x", 0.5), **extra),
                           ss=ini, t=sub[-1][1] + 0.1)
         frase = re.split(r"(?<=[.!?])\s", texto)[0][:150]
         linhas.append({"arquivo": f"{nome}.mp4", "inicio": hms(c["s"]), "fim": hms(c["e"]),
@@ -196,7 +238,7 @@ def finalizar(video, pasta, cfg, revisao=None):
 def _publicacao(caminho, editada, linhas):
     md = ["# Textos pra publicar", ""]
     if editada:
-        md += ["## Pregação completa (YouTube)", f"**Título:** {editada.get('titulo', '')}", "",
+        md += ["## Pregação completa (YouTube) — pregacao_youtube.mp4 + legenda pregacao_youtube.srt", f"**Título:** {editada.get('titulo', '')}", "",
                editada.get("descricao", ""), ""]
     for l in linhas:
         md += [f"## {l['arquivo']}  ({l['inicio']}–{l['fim']}, {l['duracao_s']}s)",
