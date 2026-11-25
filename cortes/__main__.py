@@ -1,56 +1,55 @@
 """
 Uso:
-  python -m cortes video.mp4                      # processa um vídeo local -> saida/<nome>/
-  python -m cortes video.mp4 --manual "12:30-13:20,45:10-46:00"   # cortes escolhidos por você
-  python -m cortes --drive                        # ciclo completo: Drive -> processa -> Drive
-  python -m cortes --drive --checar               # só diz se tem vídeo novo (pro GitHub Actions)
+  python -m cortes baixar <id_do_drive> [nome]        # baixa pelo link do Drive -> entrada/
+  python -m cortes preparar entrada/video.mp4         # transcreve + gera revisao_base.txt
+  python -m cortes finalizar entrada/video.mp4 [--revisao saida/video/revisao.json]
+  python -m cortes auto entrada/video.mp4             # tudo sem revisão (100% script)
 """
 import argparse
-import os
-import shutil
+import subprocess
 from pathlib import Path
 
-from . import drive
 from .util import carregar_config
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+
+def baixar(file_id, nome=None):
+    destino = RAIZ / "entrada" / (nome or f"{file_id}.mp4")
+    destino.parent.mkdir(exist_ok=True)
+    url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+    subprocess.run(["curl", "-sSL", "--fail", "--retry", "3", "-o", str(destino), url], check=True)
+    with open(destino, "rb") as f:
+        if b"<html" in f.read(2048).lower():
+            destino.unlink()
+            raise SystemExit("O Drive devolveu uma página, não o vídeo: o arquivo precisa estar "
+                             "compartilhado como 'qualquer pessoa com o link'.")
+    print(destino)
 
 
 def main():
     ap = argparse.ArgumentParser(prog="cortes")
-    ap.add_argument("video", nargs="?")
-    ap.add_argument("--saida", default="saida")
-    ap.add_argument("--config", default="config.yaml")
-    ap.add_argument("--manual", help='faixas "mm:ss-mm:ss,..." em vez da escolha automática')
-    ap.add_argument("--drive", action="store_true")
-    ap.add_argument("--checar", action="store_true")
+    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto"])
+    ap.add_argument("alvo", help="vídeo (ou id do Drive em 'baixar')")
+    ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
+    ap.add_argument("--revisao")
+    ap.add_argument("--saida", default=str(RAIZ / "saida"))
+    ap.add_argument("--config", default=str(RAIZ / "config.yaml"))
     a = ap.parse_args()
-    cfg = carregar_config(a.config)
 
-    if a.drive:
-        lista = drive.novos(cfg["drive"])
-        if a.checar:
-            print(f"{len(lista)} vídeo(s) novo(s): {lista}")
-            if os.environ.get("GITHUB_OUTPUT"):
-                with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                    f.write(f"novos={len(lista)}\n")
-            return
-        from . import pipeline
-        for nome in lista:
-            base = Path(nome).stem
-            local = Path("entrada") / nome
-            local.parent.mkdir(exist_ok=True)
-            drive.baixar(cfg["drive"], nome, str(local))
-            pasta = Path(a.saida) / base
-            pipeline.processar(local, pasta, cfg, a.manual)
-            drive.enviar(cfg["drive"], pasta, base)
-            drive.arquivar(cfg["drive"], nome)
-            local.unlink()
-            shutil.rmtree(pasta, ignore_errors=True)
-        return
+    if a.etapa == "baixar":
+        return baixar(a.alvo, a.nome)
 
-    if not a.video:
-        ap.error("informe o vídeo ou use --drive")
     from . import pipeline
-    pipeline.processar(a.video, Path(a.saida) / Path(a.video).stem, cfg, a.manual)
+    cfg = carregar_config(a.config)
+    pasta = Path(a.saida) / Path(a.alvo).stem
+    if a.etapa == "preparar":
+        pipeline.preparar(a.alvo, pasta, cfg)
+    elif a.etapa == "finalizar":
+        rev = a.revisao or (pasta / "revisao.json" if (pasta / "revisao.json").exists() else None)
+        pipeline.finalizar(a.alvo, pasta, cfg, rev)
+    else:
+        pipeline.processar(a.alvo, pasta, cfg)
 
 
 if __name__ == "__main__":

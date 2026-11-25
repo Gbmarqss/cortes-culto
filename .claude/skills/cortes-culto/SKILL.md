@@ -1,26 +1,53 @@
 ---
 name: cortes-culto
-description: Pipeline de cortes da pregação (Drive -> Whisper local -> ffmpeg -> Drive). Use ao ajustar, depurar ou rodar os cortes do culto, mudar legenda/formato/critérios de escolha, ou refazer cortes manuais.
+description: Processa vídeos do culto (pregação, avisos) em pregação editada + cortes verticais com legenda, títulos e descrições. Use quando o usuário pedir pra verificar o Drive por vídeo novo, processar/cortar um vídeo, revisar transcrição ou gerar títulos/descrições dos cortes.
 ---
 
-# Cortes do culto — mapa rápido (leia isto ANTES de abrir código)
+# Cortes do culto — roteiro (siga isto, NÃO explore o código)
 
-Fluxo: `cortes/__main__.py` → `pipeline.processar()`:
-1. `transcrever.py` — ffmpeg extrai wav 16k → faster-whisper (CPU, int8) → `transcricao.json` (lista `{w,s,e,p}`), cacheado.
-2. `editar.py` — `segmentos_fala()` corta pausas > `edicao.pausa_max`; `Mapa` converte tempo original→editado; `renderizar()` = ffmpeg select/aselect alinhado ao frame + loudnorm.
-3. `selecionar.py` — candidatos por frases entre `duracao_min/max`; nota = pesos de palavras-chave, energia (dB), gancho, ritmo, confiança. Confiança < 0.55 = provável louvor, nota cai pela metade.
-4. `vertical.py` — ASS com palavra destacada + cadeia ffmpeg `blur` ou `crop` 1080x1920.
-5. `drive.py` — rclone: Entrada → Saida/<nome>, original vai pra Processados.
+Projeto: `/home/user/cortes-culto`. Script faz o trabalho pesado (Whisper local + ffmpeg, custo zero).
+Claude só faz o que script não faz bem: revisar texto, achar onde a pregação começa e termina, escolher cortes, escrever títulos.
 
-## Regras
-- Quase todo ajuste é no `config.yaml` — prefira mudar lá a mexer em código.
-- NÃO use API de IA no pipeline: é por script de propósito (custo zero).
-- Não leia `transcricao.json` inteiro (é grande); use `transcricao.txt` ou `candidatos.json`.
+## 1. Achar vídeo novo (conector Google Drive)
+- `search_files` com `parentId = '<pasta de entrada>'` e `mimeType contains 'video/'`, `excludeContentSnippets: true`.
+- Pasta de entrada: **AINDA NÃO DEFINIDA — perguntar ao usuário** e anotar aqui.
+- Já processado = existe `saida/<nome>/publicacao.md`. Não reprocessar.
+- NUNCA use `download_file_content` em vídeo (vem em base64 pra conversa = token caríssimo).
 
-## Comandos
+## 2. Baixar + preparar (bash, rodar em background se o vídeo for longo)
 ```bash
-python -m cortes video.mp4                       # local -> saida/<nome>/
-python -m cortes video.mp4 --manual "12:30-13:20"  # cortes escolhidos (transcrição reaproveitada)
-python -m cortes --drive                         # ciclo completo
+cd /home/user/cortes-culto
+python -m cortes baixar <fileId> <nome>.mp4     # precisa estar como "qualquer pessoa com o link"
+python -m cortes preparar entrada/<nome>.mp4     # ~1 min de processamento por 1 min de vídeo (4 CPU)
 ```
-Teste rápido: gere áudio com `espeak-ng -v pt-br` + `ffmpeg -f lavfi -i testsrc2` e rode com config de duração menor.
+
+## 3. Revisar (a parte do Claude)
+Leia SÓ `saida/<nome>/revisao_base.txt` (linhas de ~20s, ⚠ = trecho duvidoso/louvor, (?) = palavra duvidosa).
+Pra tempos exatos de frases: `python3 -c` listando `transcricao.json` só nos fins de frase. Nunca imprima o json inteiro.
+Tire 1 frame (`ffmpeg -ss X -frames:v 1 -vf scale=360:-1`) pra ver se o vídeo já tem legenda gravada.
+
+Escreva `saida/<nome>/revisao.json`:
+```json
+{
+ "pregacao": {"inicio": "mm:ss", "fim": "mm:ss"},   // tira louvor, avisos, oração final
+ "correcoes": {"texto errado": "texto certo"},     // vale expressão de várias palavras; não invente o que não dá pra deduzir
+ "legenda": true,                                  // false se o vídeo já tem legenda na imagem
+ "cortes": [{"inicio": "mm:ss.s", "fim": "mm:ss.s", "texto_tela": "CURTO, MAIÚSCULO, SEM EMOJI",
+             "titulo": "...", "descricao": "..."}],  // 20-60s, começa e termina em frase completa
+ "editada": {"titulo": "...", "descricao": "..."}   // vídeo completo (YouTube)
+}
+```
+Cortes bons: frase de impacto/pergunta logo no início, ideia completa, sem depender de contexto anterior.
+
+## 4. Finalizar
+```bash
+python -m cortes finalizar entrada/<nome>.mp4
+```
+Saída em `saida/<nome>/`: `pregacao_editada.mp4`, `cortes/*.mp4`, `publicacao.md` (títulos/descrições), `transcricao_revisada.srt`.
+Confira 1 frame de 1 corte. Entregue ao usuário `publicacao.md` + um corte (SendUserFile).
+
+## 5. Devolver pro Drive
+Destino: **AINDA NÃO DEFINIDO — perguntar ao usuário.** Pastas da igreja são só leitura pra essa conta.
+
+## Ajustes gerais
+`config.yaml` (formato blur/crop, tamanho/cor da legenda, marca, pesos da escolha automática). `python -m cortes auto <video>` = tudo sem revisão.

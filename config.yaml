@@ -3,12 +3,6 @@
 #  Tudo aqui roda com script (Whisper local + ffmpeg). Zero API de IA paga.
 # ============================================================
 
-drive:
-  remoto: "gdrive"            # nome do remote no rclone (rclone config)
-  entrada: "Cultos/Entrada"   # onde você joga o vídeo da pregação
-  saida: "Cultos/Saida"       # onde o resultado aparece
-  processados: "Cultos/Processados"  # original é movido pra cá depois de pronto
-
 transcricao:
   modelo: "small"             # tiny | base | small | medium  (maior = melhor e mais lento)
   idioma: "pt"
@@ -79,6 +73,7 @@ cortes:
     - "olha so"
 
 legenda:
+  ativa: true                # false quando o vídeo já vem com legenda gravada na imagem
   fonte: "DejaVu Sans"
   tamanho: 84
   palavras_por_bloco: 3
