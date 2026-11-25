@@ -1,0 +1,88 @@
+# ============================================================
+#  Configuração do pipeline de cortes do culto
+#  Tudo aqui roda com script (Whisper local + ffmpeg). Zero API de IA paga.
+# ============================================================
+
+drive:
+  remoto: "gdrive"            # nome do remote no rclone (rclone config)
+  entrada: "Cultos/Entrada"   # onde você joga o vídeo da pregação
+  saida: "Cultos/Saida"       # onde o resultado aparece
+  processados: "Cultos/Processados"  # original é movido pra cá depois de pronto
+
+transcricao:
+  modelo: "small"             # tiny | base | small | medium  (maior = melhor e mais lento)
+  idioma: "pt"
+  # Ajuda o Whisper a acertar vocabulário da igreja
+  prompt_inicial: "Pregação em culto evangélico. Jesus, Deus, Espírito Santo, Bíblia, amém, aleluia, glória a Deus."
+
+edicao:
+  gerar_editada: true         # gera a pregação inteira sem os silêncios
+  pausa_max: 1.2              # silêncio maior que isso (s) é cortado
+  folga: 0.25                 # respiro mantido antes/depois da fala (s)
+  fps: 30
+  loudness: -14               # LUFS (padrão de rede social)
+
+cortes:
+  quantidade: 5
+  duracao_min: 25             # segundos
+  duracao_max: 60
+  separacao_min: 30           # distância mínima entre cortes (s)
+  formato: "blur"             # blur = vídeo inteiro com fundo desfocado | crop = recorta o centro e preenche a tela
+  crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
+  marca: ""                   # texto fixo no topo, ex: "Pr. João • Igreja Vida"
+  pesos:                      # peso de cada critério na nota do corte
+    palavras: 0.35
+    energia: 0.25
+    gancho: 0.15
+    ritmo: 0.15
+    confianca: 0.10
+  palavras_chave:             # palavra/expressão: peso
+    deus: 1
+    jesus: 1.5
+    cristo: 1
+    espirito santo: 1.5
+    fe: 1.5
+    graca: 1.5
+    amor: 1
+    perdao: 1.5
+    milagre: 2
+    oracao: 1
+    proposito: 2
+    vitoria: 1.5
+    cura: 1.5
+    familia: 1
+    ansiedade: 2
+    medo: 1.5
+    esperanca: 1.5
+    salvacao: 1.5
+    cruz: 1
+    promessa: 1.5
+    deserto: 1.5
+    batalha: 1
+    sua vida: 2
+    voce: 0.5
+    hoje: 0.5
+  ganchos:                    # frases que costumam abrir um bom corte
+    - "voce ja"
+    - "voce sabia"
+    - "sabe por que"
+    - "imagina"
+    - "presta atencao"
+    - "o problema"
+    - "a biblia diz"
+    - "deus nao"
+    - "deus vai"
+    - "eu quero te dizer"
+    - "existe"
+    - "nunca"
+    - "talvez voce"
+    - "olha so"
+
+legenda:
+  fonte: "DejaVu Sans"
+  tamanho: 84
+  palavras_por_bloco: 3
+  maiusculas: true
+  cor: "FFFFFF"               # RRGGBB
+  destaque: "FFD400"          # palavra falada no momento
+  hashtags: "#pregacao #fe #jesus #igreja #palavradedeus"

@@ -1,0 +1,8 @@
+saida/
+entrada/
+__pycache__/
+*.mp4
+*.mov
+*.mkv
+*.wav
+rclone.conf
