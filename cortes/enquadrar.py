@@ -32,6 +32,11 @@ def _frames(video, ss, dur, fps=FPS):
     p.wait()
 
 
+def _dentro(c, w, h, zonas):
+    cx, cy = (c[0] + c[1] / 2) / w, (c[3] + c[4] / 2) / h
+    return any(z[0] <= cx <= z[2] and z[1] <= cy <= z[3] for z in zonas or ())
+
+
 class Detector:
     def __init__(self):
         import cv2
@@ -40,15 +45,18 @@ class Detector:
         self.hog = cv2.HOGDescriptor()
         self.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
 
-    def centro(self, img, anterior=None):
-        """Centro x (0..1) da pessoa principal, ou None."""
+    def centro(self, img, anterior=None, ignorar=()):
+        """Centro x (0..1) da pessoa principal, ou None.
+        ignorar: retângulos [x0,y0,x1,y1] em fração do quadro (projeção, intérprete de Libras…)."""
         h, w = img.shape[:2]
         self.face.setInputSize((w, h))
         _, faces = self.face.detect(img)
-        caixas = [] if faces is None else [(f[0], f[2], f[2] * f[3]) for f in faces]
+        caixas = [] if faces is None else [(f[0], f[2], f[2] * f[3], f[1], f[3]) for f in faces]
+        caixas = [c for c in caixas if not _dentro(c, w, h, ignorar)]
         if not caixas:  # rosto longe/de lado -> corpo inteiro
             rects, _ = self.hog.detectMultiScale(img, winStride=(8, 8), padding=(8, 8), scale=1.05)
-            caixas = [(x, cw, cw * ch) for x, y, cw, ch in rects]
+            caixas = [(x, cw, cw * ch, y, ch) for x, y, cw, ch in rects]
+        caixas = [c for c in caixas if not _dentro(c, w, h, ignorar)]
         if not caixas:
             return None
         # maior pessoa, com preferência por quem já estava em quadro
@@ -56,11 +64,11 @@ class Detector:
             cx = (c[0] + c[1] / 2) / w
             perto = 1.0 if anterior is None else 1.0 / (1 + 4 * abs(cx - anterior))
             return c[2] * perto
-        x, cw, _ = max(caixas, key=nota)
+        x, cw = max(caixas, key=nota)[:2]
         return (x + cw / 2) / w
 
 
-def trajetoria(video, ss, dur, fps=FPS):
+def trajetoria(video, ss, dur, fps=FPS, ignorar=()):
     """Caminho da câmera virtual: lista (t, centro_x 0..1, eh_corte_de_cena), + dimensões."""
     det = Detector()
     ts, alvos, cortes = [], [], set()
@@ -72,7 +80,7 @@ def trajetoria(video, ss, dur, fps=FPS):
         if corte:
             ant_cx = None
         if corte or k % A_CADA == 0:          # sempre analisa o 1º quadro depois da troca de câmera
-            cx = det.centro(img, ant_cx)
+            cx = det.centro(img, ant_cx, ignorar)
             if corte:
                 cortes.add(len(ts))
             ts.append(t)

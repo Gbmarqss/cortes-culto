@@ -72,11 +72,20 @@ def _esc_caminho(p):
     return str(p).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
 
-def cadeia(formato, ass_path, crop_x=0.5, cmds=None, cw=None, x0=0):
+def cadeia(formato, ass_path, crop_x=0.5, cmds=None, cw=None, x0=0, libras=None):
+    """libras: [x0,y0,x1,y1] (fração do quadro) = área do intérprete, vira quadrinho no vertical."""
     ass = _esc_caminho(ass_path)
     if formato == "pessoa":
-        return (f"[v0]sendcmd=f='{_esc_caminho(cmds)}',crop@enq=w={cw}:h=ih:x={x0}:y=0,"
-                f"scale=1080:1920:flags=lanczos,setsar=1,ass='{ass}',format=yuv420p[v]")
+        enq = (f"sendcmd=f='{_esc_caminho(cmds)}',crop@enq=w={cw}:h=ih:x={x0}:y=0,"
+               f"scale=1080:1920:flags=lanczos,setsar=1")
+        if not libras:
+            return f"[v0]{enq},ass='{ass}',format=yuv420p[v]"
+        a, b, c, d = libras
+        # quadrinho no canto direito, acima da legenda, com borda branca fina
+        return (f"[v0]split[m][l];[m]{enq}[base];"
+                f"[l]crop=iw*{c - a:.4f}:ih*{d - b:.4f}:iw*{a:.4f}:ih*{b:.4f},"
+                f"scale=-2:560,pad=iw+8:ih+8:4:4:white[pip];"
+                f"[base][pip]overlay=W-w-36:H-h-560,ass='{ass}',format=yuv420p[v]")
     if formato == "crop":
         return (f"[v0]scale=1080:1920:force_original_aspect_ratio=increase,"
                 f"crop=1080:1920:(iw-1080)*{crop_x}:(ih-1920)/2,ass='{ass}',format=yuv420p[v]")

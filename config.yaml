@@ -25,6 +25,10 @@ cortes:
   duracao_max: 60
   separacao_min: 30           # distância mínima entre cortes (s)
   formato: "pessoa"           # pessoa = segue o pregador em tela cheia | blur = vídeo inteiro + fundo desfocado | crop = centro fixo
+  # Áreas em fração do quadro [x0, y0, x1, y1] (0,0 = canto sup. esquerdo; 1,1 = inf. direito).
+  # Se o layout da live for sempre igual, preencha aqui; senão o Claude define por vídeo na revisão.
+  ignorar: []                 # ex: [[0.0, 0.0, 0.30, 0.35]] = projeção no canto sup. esquerdo
+  libras: null                # ex: [0.72, 0.40, 1.0, 1.0] = intérprete -> vira quadrinho no vertical
   crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
   marca: ""                   # texto fixo no topo (vazio = nada no topo)
   pesos:                      # peso de cada critério na nota do corte

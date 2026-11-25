@@ -212,10 +212,12 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
         print(f"== Corte {n}: {hms(c['s'])}–{hms(c['e'])} ({mapa_c.total:.0f}s)", flush=True)
         extra = {}
         if formato == "pessoa":
-            traj, iw, ih = enquadrar.trajetoria(video, ini, sub[-1][1] + 0.1, ed["fps"])
+            libras = rev.get("libras", ct.get("libras"))
+            ignorar = list(rev.get("ignorar", ct.get("ignorar")) or []) + ([libras] if libras else [])
+            traj, iw, ih = enquadrar.trajetoria(video, ini, sub[-1][1] + 0.1, ed["fps"], ignorar)
             cmds = tmp / f"{nome}.cmd"
             cw, x0 = enquadrar.comandos(traj, iw, ih, mapa_c, ini, cmds)
-            extra = {"cmds": cmds, "cw": cw, "x0": x0}
+            extra = {"cmds": cmds, "cw": cw, "x0": x0, "libras": libras}
         editar.renderizar(video, sub, str(pasta / "cortes" / f"{nome}.mp4"), ed,
                           vertical.cadeia(formato, ass, ct.get("crop_x", 0.5), **extra),
                           ss=ini, t=sub[-1][1] + 0.1)

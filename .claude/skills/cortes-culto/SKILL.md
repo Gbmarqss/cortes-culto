@@ -45,11 +45,21 @@ Tempos exatos de frase: `python3 -c` filtrando `transcricao.json` numa faixa de 
 Numa live completa, a `pregacao` normalmente começa depois do louvor/avisos/oferta (procure leitura bíblica,
 "abram a Bíblia", saudação do pregador) e termina antes do apelo/oração final/louvor de encerramento.
 
+**Enquadramento (Libras / projeção):** tire 2-3 frames da pregação em tempos diferentes
+(`ffmpeg -ss T -i entrada/X -frames:v 1 -vf scale=640:-1 f.png` e leia a imagem). Se houver intérprete de Libras,
+projeção/telão, PiP ou outra pessoa fixa no quadro, marque as áreas em fração do quadro [x0,y0,x1,y1]:
+- `"ignorar": [[...]]` = projeção, telão, plateia — o detector não segue ninguém ali.
+- `"libras": [...]` = área do intérprete — já é ignorada E vira quadrinho no canto do vertical (acessibilidade).
+Marque justo: se o pregador entrar numa área ignorada, ele some do detector (câmera fica parada).
+Se o layout da igreja for fixo, sugira ao usuário gravar essas áreas no `config.yaml` (`cortes.ignorar`/`cortes.libras`).
+
 Escreva `saida/<nome>/revisao.json`:
 ```json
 {
  "pregacao": {"inicio": "h:mm:ss", "fim": "h:mm:ss"},
  "correcoes": {"texto errado": "texto certo"},
+ "ignorar": [[0.0, 0.0, 0.30, 0.35]],
+ "libras": [0.72, 0.40, 1.0, 1.0],
  "cortes": [{"inicio": "h:mm:ss.s", "fim": "h:mm:ss.s", "titulo": "...", "descricao": "..."}],
  "editada": {"titulo": "...", "descricao": "..."}
 }
@@ -67,7 +77,7 @@ python -m cortes finalizar entrada/<nome>.mp4              # YouTube + verticais
 python -m cortes finalizar entrada/<nome>.mp4 --so-cortes  # refaz só os verticais (ajuste de corte)
 ```
 Confira: 1 frame de 2 cortes (`ffmpeg -ss 5 -i X -frames:v 1 -vf scale=360:-1 f.png`) — pessoa centralizada, legenda legível.
-Se o enquadramento errar (ex: pegou alguém da plateia), use `"formato": "blur"` nesse vídeo.
+Se o enquadramento errar: ajuste `ignorar`/`libras` e rode `--so-cortes`; último recurso `"formato": "blur"`.
 
 ## 5. Devolver pro Drive
 - `create_file` pasta: `contentMimeType: application/vnd.google-apps.folder`, `parentId` = Editados, título = nome do vídeo.
