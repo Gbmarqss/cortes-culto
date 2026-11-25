@@ -8,6 +8,12 @@ description: Processa vídeos do culto (pregação, avisos) em pregação editad
 Projeto: `/home/user/cortes-culto`. Script faz o trabalho pesado (Whisper local + ffmpeg, custo zero).
 Claude só faz o que script não faz bem: revisar texto, achar onde a pregação começa e termina, escolher cortes, escrever títulos.
 
+## 0. Máquina nova (toda sessão começa limpa)
+```bash
+cd /home/user/cortes-culto && pip install -q -r requirements.txt && which ffmpeg
+```
+O modelo do Whisper (~500 MB) baixa sozinho na 1ª transcrição.
+
 ## 1. Achar vídeo novo (conector Google Drive)
 - `search_files` com `parentId = '<pasta de entrada>'` e `mimeType contains 'video/'`, `excludeContentSnippets: true`.
 - Pasta raiz `Videos` = `18fJo6_gZz2xpLtRlLysY9IySCdETXwOM` (dono: o usuário)
