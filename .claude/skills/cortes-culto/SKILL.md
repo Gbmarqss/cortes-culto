@@ -10,8 +10,10 @@ Claude só faz o que script não faz bem: revisar texto, achar onde a pregação
 
 ## 1. Achar vídeo novo (conector Google Drive)
 - `search_files` com `parentId = '<pasta de entrada>'` e `mimeType contains 'video/'`, `excludeContentSnippets: true`.
-- Pasta de entrada: **AINDA NÃO DEFINIDA — perguntar ao usuário** e anotar aqui.
-- Já processado = existe `saida/<nome>/publicacao.md`. Não reprocessar.
+- Pasta raiz `Videos` = `18fJo6_gZz2xpLtRlLysY9IySCdETXwOM` (dono: o usuário)
+  - Entrada **Brutos** = `1mALBwCOYTq85ye6BJLP8gtOATfCyNoVP`
+  - Saída **Editados** = `1naml3f1lQe8WzVte1hzd0BnuKC2XChKH`
+- Já processado = existe em Editados uma subpasta com o nome do vídeo. Não reprocessar.
 - NUNCA use `download_file_content` em vídeo (vem em base64 pra conversa = token caríssimo).
 
 ## 2. Baixar + preparar (bash, rodar em background se o vídeo for longo)
@@ -47,7 +49,11 @@ Saída em `saida/<nome>/`: `pregacao_editada.mp4`, `cortes/*.mp4`, `publicacao.m
 Confira 1 frame de 1 corte. Entregue ao usuário `publicacao.md` + um corte (SendUserFile).
 
 ## 5. Devolver pro Drive
-Destino: **AINDA NÃO DEFINIDO — perguntar ao usuário.** Pastas da igreja são só leitura pra essa conta.
+- `create_file` com `contentMimeType: application/vnd.google-apps.folder`, `parentId` = Editados, título = nome do vídeo.
+- Dentro dela: cada mp4 com `base64Content: "sha256:<hash>:<caminho absoluto>"` (o app preenche; NUNCA cole base64),
+  `contentMimeType: video/mp4`, `disableConversionToGoogleType: true`. Hash: `sha256sum arquivo`.
+- `publicacao.md` como `textContent` (vira Google Doc, fica fácil de copiar no celular).
+- Se der "missing a permission": o conector do Drive está só leitura -> usuário reconecta em claude.ai/customize/connectors permitindo escrita e abre sessão nova.
 
 ## Ajustes gerais
 `config.yaml` (formato blur/crop, tamanho/cor da legenda, marca, pesos da escolha automática). `python -m cortes auto <video>` = tudo sem revisão.
