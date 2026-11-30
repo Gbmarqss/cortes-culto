@@ -4,6 +4,7 @@ Uso:
   python -m cortes preparar entrada/video.mp4         # transcreve + gera revisao_base.txt
   python -m cortes finalizar entrada/video.mp4 [--revisao saida/video/revisao.json]
   python -m cortes auto entrada/video.mp4             # tudo sem revisão (100% script)
+  python -m cortes motion entrada/video.mp4           # renderiza os templates de motion (pasta motion/)
 """
 import argparse
 import subprocess
@@ -27,9 +28,38 @@ def baixar(file_id, nome=None):
     print(destino)
 
 
+def motion(pasta):
+    """Renderiza cada JSON de saida/<video>/cortes/motion/ com o template Remotion indicado nele."""
+    import glob
+    import json
+    import os
+    origem = pasta / "cortes" / "motion"
+    jsons = sorted(origem.glob("*.json"))
+    if not jsons:
+        raise SystemExit(f"Nada em {origem}: rode 'finalizar' com \"motion\": true (ou \"cards\") no revisao.json.")
+    dir_motion = RAIZ / "motion"
+    if not (dir_motion / "node_modules").exists():
+        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=dir_motion, check=True)
+    env = dict(os.environ)
+    if not env.get("REMOTION_CHROME"):  # Chrome já instalado (ex.: Playwright) evita o download do Remotion
+        achados = glob.glob("/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")
+        if achados:
+            env["REMOTION_CHROME"] = achados[0]
+    destino = pasta / "motion"
+    destino.mkdir(exist_ok=True)
+    for j in jsons:
+        template = json.loads(j.read_text(encoding="utf-8"))["template"]
+        out = destino / f"{j.stem}.mp4"
+        print(f"== {template}: {out.name}", flush=True)
+        subprocess.run(["npx", "remotion", "render", "src/index.ts", template, str(out),
+                        f"--props={j}", f"--public-dir={origem}", "--log=warn"],
+                       cwd=dir_motion, env=env, check=True)
+    print(f"== Pronto: {destino}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="cortes")
-    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto"])
+    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto", "motion"])
     ap.add_argument("alvo", help="vídeo (ou id do Drive em 'baixar')")
     ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
     ap.add_argument("--revisao")
@@ -46,6 +76,8 @@ def main():
     pasta = Path(a.saida) / Path(a.alvo).stem
     if a.etapa == "preparar":
         pipeline.preparar(a.alvo, pasta, cfg)
+    elif a.etapa == "motion":
+        motion(pasta)
     elif a.etapa == "finalizar":
         rev = a.revisao or (pasta / "revisao.json" if (pasta / "revisao.json").exists() else None)
         pipeline.finalizar(a.alvo, pasta, cfg, rev, youtube=not a.so_cortes)

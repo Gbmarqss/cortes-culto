@@ -199,23 +199,26 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
 
     for p in (pasta / "cortes").glob("*.mp4"):
         p.unlink()
-    linhas = []
-    for n, c in enumerate(sorted(escolhidos, key=lambda x: x["s"]), 1):
+    # motion (templates Remotion em motion/): vertical SEM legenda gravada + JSON com as palavras
+    motion = bool(rev.get("motion", ct.get("motion", False)) or rev.get("cards"))
+    pasta_m = pasta / "cortes" / "motion"
+    if motion:
+        pasta_m.mkdir(exist_ok=True)
+        for p in pasta_m.glob("*"):
+            p.unlink()
+    pub = cfg.get("publicacao", {})
+    ed_rev = rev.get("editada") or {}
+    pregador = ed_rev.get("pregador") or pub.get("pregador", "")
+    referencia = ed_rev.get("texto_base", "")
+    formato = rev.get("formato", ct["formato"])
+
+    def vertical_de(c, nome, so_limpo=False):
+        """Renderiza um trecho vertical (com legenda gravada e/ou versão limpa). Devolve (mapa, palavras)."""
         ws = [w for w in palavras if c["s"] - 0.05 <= w["s"] <= c["e"]]
-        if not ws:
-            continue
-        texto = " ".join(w["w"] for w in ws)
-        nome = f"{n:02d}_{slug(c.get('titulo') or texto, 35)}"
         ini, sub = editar.recortar(segs, c["s"], c["e"], ed["fps"])
-        if not sub:
-            continue
+        if not ws or not sub:
+            return None, ws
         mapa_c = editar.Mapa(sub, deslocamento=ini)
-        topo = c.get("texto_tela") or ct.get("marca", "")
-        ass = tmp / f"{nome}.ass"
-        formato = rev.get("formato", ct["formato"])
-        vertical.gerar_ass(ws if rev.get("legenda", lg.get("ativa", True)) else [], mapa_c, ass,
-                           lg, formato, topo, mapa_c.total)
-        print(f"== Corte {n}: {hms(c['s'])}–{hms(c['e'])} ({mapa_c.total:.0f}s)", flush=True)
         extra = {}
         if formato == "pessoa":
             libras = rev.get("libras", ct.get("libras"))
@@ -226,15 +229,64 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
             # quadrinho de Libras só se pedido (cortes já têm legenda); a área segue ignorada no detector
             pip = rev.get("libras_quadrinho", ct.get("libras_quadrinho", False))
             extra = {"cmds": cmds, "cw": cw, "x0": x0, "libras": libras if pip else None}
-        editar.renderizar(video, sub, str(pasta / "cortes" / f"{nome}.mp4"), ed,
-                          vertical.cadeia(formato, ass, ct.get("crop_x", 0.5), **extra),
-                          ss=ini, t=sub[-1][1] + 0.1)
+        saidas = []
+        if not so_limpo:
+            ass = tmp / f"{nome}.ass"
+            topo = c.get("texto_tela") or ct.get("marca", "")
+            vertical.gerar_ass(ws if rev.get("legenda", lg.get("ativa", True)) else [], mapa_c, ass,
+                               lg, formato, topo, mapa_c.total)
+            saidas.append((ass, pasta / "cortes" / f"{nome}.mp4"))
+        if motion:
+            ass_l = tmp / f"{nome}_limpo.ass"
+            vertical.gerar_ass([], mapa_c, ass_l, lg, formato, "", mapa_c.total)
+            saidas.append((ass_l, pasta_m / f"{nome}.mp4"))
+        for ass_x, destino in saidas:
+            editar.renderizar(video, sub, str(destino), ed,
+                              vertical.cadeia(formato, ass_x, ct.get("crop_x", 0.5), **extra),
+                              ss=ini, t=sub[-1][1] + 0.1)
+        return mapa_c, ws
+
+    def palavras_no_corte(ws, mapa_c):
+        out = []
+        for w in ws:
+            s, e = mapa_c(w["s"]), mapa_c(w["e"])
+            if s is not None and e is not None:
+                out.append({"w": w["w"], "s": round(s, 3), "e": round(max(e, s + 0.05), 3)})
+        return out
+
+    linhas = []
+    for n, c in enumerate(sorted(escolhidos, key=lambda x: x["s"]), 1):
+        ws0 = [w for w in palavras if c["s"] - 0.05 <= w["s"] <= c["e"]]
+        if not ws0:
+            continue
+        texto = " ".join(w["w"] for w in ws0)
+        nome = f"{n:02d}_{slug(c.get('titulo') or texto, 35)}"
+        print(f"== Corte {n}: {hms(c['s'])}–{hms(c['e'])}", flush=True)
+        mapa_c, ws = vertical_de(c, nome)
+        if mapa_c is None:
+            continue
+        if motion:
+            salvar_json({"template": "Corte", "video": f"{nome}.mp4", "duracao": round(mapa_c.total, 3),
+                         "palavras": palavras_no_corte(ws, mapa_c), "pregador": pregador,
+                         "referencia": c.get("referencia") or referencia}, pasta_m / f"{nome}.json")
         frase = re.split(r"(?<=[.!?])\s", texto)[0][:150]
         linhas.append({"arquivo": f"{nome}.mp4", "inicio": hms(c["s"]), "fim": hms(c["e"]),
                        "duracao_s": round(mapa_c.total),
                        "titulo": c.get("titulo") or frase,
                        "descricao": (c.get("descricao") or frase) + f"\n\n{lg['hashtags']}",
                        "texto": texto})
+
+    # cards de frase (template Card): trecho curto em que o pregador fala a frase, vira fundo desfocado
+    for n, k in enumerate(rev.get("cards", []), 1):
+        c = {"s": _tempo(k["inicio"]), "e": _tempo(k["fim"])}
+        nome = f"card_{n:02d}_{slug(k.get('titulo') or 'frase', 30)}"
+        print(f"== Card {n}: {hms(c['s'])}–{hms(c['e'])}", flush=True)
+        mapa_c, ws = vertical_de(c, nome, so_limpo=True)
+        if mapa_c is None:
+            continue
+        salvar_json({"template": "Card", "video": f"{nome}.mp4", "inicio": 0, "fim": round(mapa_c.total, 3),
+                     "palavras": palavras_no_corte(ws, mapa_c), "autor": k.get("autor") or pregador,
+                     "referencia": k.get("referencia") or referencia}, pasta_m / f"{nome}.json")
 
     with open(pasta / "cortes" / "cortes.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(linhas[0]) if linhas else ["arquivo"], delimiter=";")

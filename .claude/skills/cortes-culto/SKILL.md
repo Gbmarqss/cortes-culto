@@ -82,6 +82,17 @@ python -m cortes finalizar entrada/<nome>.mp4 --so-cortes  # refaz só os vertic
 Confira: 1 frame de 2 cortes (`ffmpeg -ss 5 -i X -frames:v 1 -vf scale=360:-1 f.png`) — pessoa centralizada, legenda legível.
 Se o enquadramento errar: ajuste `ignorar`/`libras` e rode `--so-cortes`; último recurso `"formato": "blur"`.
 
+## 4b. Motion (opcional, templates Remotion em `motion/`)
+Ligue no revisao.json: `"motion": true` (cada corte ganha versão com legenda ANIMADA + faixa nome/versículo) e/ou
+`"cards": [{"inicio": "h:mm:ss.s", "fim": "h:mm:ss.s", "titulo": "curto", "referencia": "Livro 1.2"}]`
+(card de frase 8-15s: fundo desfocado do próprio culto, frase acende junto com a fala; escolha uma frase de impacto completa).
+```bash
+python -m cortes finalizar entrada/<nome>.mp4 [--so-cortes]   # gera cortes/motion/*.mp4 (limpos) + *.json
+python -m cortes motion entrada/<nome>.mp4                   # renderiza -> saida/<nome>/motion/*.mp4 (~2 min por corte)
+```
+Templates: `motion/src/` (Corte.tsx, Card.tsx, Legenda.tsx, Faixa.tsx; cores/fontes em tema.ts). Preview: `cd motion && npm run studio`.
+Confira 1 frame da faixa (~1.5s) e 1 da legenda. Texto errado no card: corrija em `correcoes` e rode finalizar de novo.
+
 ## 5. Devolver pro Drive
 - `create_file` pasta: `contentMimeType: application/vnd.google-apps.folder`, `parentId` = Editados, título = nome do vídeo.
 - Cada mp4/srt: `base64Content: "sha256:<hash>:<caminho absoluto>"` (o app preenche; NUNCA cole base64),

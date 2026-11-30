@@ -29,6 +29,7 @@ cortes:
   # Se o layout da live for sempre igual, preencha aqui; senão o Claude define por vídeo na revisão.
   ignorar: []                 # ex: [[0.0, 0.0, 0.30, 0.35]] = projeção no canto sup. esquerdo
   libras: null                # ex: [0.72, 0.40, 1.0, 1.0] = área do intérprete (o detector não segue ninguém ali)
+  motion: false               # true = gera também versão limpa + JSON pros templates Remotion (pasta motion/)
   libras_quadrinho: false     # true = também mostra o intérprete num quadrinho no vertical (padrão: não, cortes já têm legenda)
   crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
   marca: ""                   # texto fixo no topo (vazio = nada no topo)
