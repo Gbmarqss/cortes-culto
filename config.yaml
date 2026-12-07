@@ -18,6 +18,20 @@ edicao:
   folga: 0.25                 # respiro mantido antes/depois da fala (s)
   fps: 30
   loudness: -14               # LUFS (padrão de rede social)
+  preset: "slow"              # x264: veryfast (rápido) | medium | slow (melhor qualidade no mesmo tamanho, ~3x mais lento)
+  audio_bitrate: "192k"
+  audio:                      # tratamento da voz antes da normalização (0/false = desliga)
+    passa_alta: 80            # Hz: corta ronco de palco, vento, ar-condicionado
+    reducao_ruido: 10         # dB (afftdn): chiado de fundo. 6 = leve, 15 = forte (pode deixar a voz "metálica")
+    eq_grave: -2              # dB em 250 Hz: tira o embolado da sala
+    eq_presenca: 2            # dB em 3 kHz: clareza da voz
+    deesser: true             # suaviza o "s" chiado
+    compressor: true          # 3:1 a -20 dB: volume mais estável entre fala baixa e grito
+    loudnorm_2passos: true    # mede antes e normaliza linear (volume sem "bombear")
+  video:                      # melhoria da imagem (0/"" = desliga)
+    lut: ""                   # ex.: "lut/pib_v3_suave.cube" SÓ em vídeo gravado antes da LUT entrar no OBS (senão aplica 2x)
+    reducao_ruido: 1.5        # hqdn3d: ruído e blocos de compressão (vídeo baixado do YouTube: 2-3)
+    nitidez: 0.5              # unsharp só no brilho. 0.3 leve, 0.8 forte (realça blocos se exagerar)
 
 cortes:
   quantidade: 5

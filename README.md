@@ -35,4 +35,6 @@ python -m cortes auto entrada/nome.mp4                 # tudo automático, sem r
 - Formato dos verticais: `pessoa` (segue o pregador), `blur` (vídeo inteiro com fundo desfocado) ou `crop` (centro fixo)
 - Legenda: tamanho, cor, altura, liga/desliga
 - Quanto de pausa é cortado (`pausa_max` nos verticais, `pausa_max_youtube` no vídeo do YouTube)
+- Áudio (`edicao.audio`): passa-alta, redução de ruído, EQ de voz, de-esser, compressor e normalização em 2 passadas — tudo liga/desliga
+- Imagem (`edicao.video`): redução de ruído, nitidez leve e LUT opcional; `edicao.preset` troca velocidade por qualidade
 - Modelo do Whisper: `small` → `medium` dá mais precisão e leva o dobro do tempo
