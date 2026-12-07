@@ -16,6 +16,13 @@ Claude só faz o que script não faz bem: revisar texto, achar início/fim da pr
 | `cortes/NN_*.mp4` | verticais 1080x1920 tela cheia seguindo o pregador, legenda discreta, sem título na tela |
 | `publicacao.md` | títulos e descrições (YouTube + cada corte) |
 
+## Qualidade (config.yaml → `edicao`)
+Já vem ligado: tratamento de voz (`edicao.audio`: passa-alta 80 Hz, redução de ruído, EQ, de-esser, compressor,
+loudnorm em 2 passadas), melhoria de imagem (`edicao.video`: redução de ruído + nitidez leve) e x264 `preset: slow`
+(~3,5x mais lento que veryfast). Vídeo baixado do YouTube: `video.reducao_ruido` 2-3. `video.lut` SÓ pra vídeo
+gravado antes da LUT entrar no OBS (senão aplica 2x). Pressa: `preset: medium`.
+A maior melhora é a fonte: prefira a gravação do OBS/ATEM (H:/Gravacoes) ao download do YouTube.
+
 ## 0. Máquina nova (toda sessão começa limpa)
 ```bash
 cd /home/user/cortes-culto && pip install -q -r requirements.txt && which ffmpeg
