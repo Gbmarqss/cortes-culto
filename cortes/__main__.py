@@ -5,6 +5,7 @@ Uso:
   python -m cortes finalizar entrada/video.mp4 [--revisao saida/video/revisao.json]
   python -m cortes auto entrada/video.mp4             # tudo sem revisão (100% script)
   python -m cortes motion entrada/video.mp4           # renderiza os templates de motion (pasta motion/)
+  python -m cortes produzir entrada/video.mp4         # (opcional) edição produzida no FilmCraft: trechos + transições
 """
 import argparse
 import subprocess
@@ -59,7 +60,7 @@ def motion(pasta):
 
 def main():
     ap = argparse.ArgumentParser(prog="cortes")
-    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto", "motion"])
+    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto", "motion", "produzir"])
     ap.add_argument("alvo", help="vídeo (ou id do Drive em 'baixar')")
     ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
     ap.add_argument("--revisao")
@@ -78,6 +79,9 @@ def main():
         pipeline.preparar(a.alvo, pasta, cfg)
     elif a.etapa == "motion":
         motion(pasta)
+    elif a.etapa == "produzir":
+        from . import produzir
+        produzir.produzir(a.alvo, pasta, cfg)
     elif a.etapa == "finalizar":
         rev = a.revisao or (pasta / "revisao.json" if (pasta / "revisao.json").exists() else None)
         pipeline.finalizar(a.alvo, pasta, cfg, rev, youtube=not a.so_cortes)

@@ -93,6 +93,17 @@ python -m cortes motion entrada/<nome>.mp4                   # renderiza -> said
 Templates: `motion/src/` (Corte.tsx, Card.tsx, Legenda.tsx, Faixa.tsx; cores/fontes em tema.ts). Preview: `cd motion && npm run studio`.
 Confira 1 frame da faixa (~1.5s) e 1 da legenda. Texto errado no card: corrija em `correcoes` e rode finalizar de novo.
 
+## 4c. Edição produzida (opcional, FilmCraft) — resumo do culto, vídeo de aniversário
+Só quando o usuário pedir uma peça montada com transições (não é o fluxo padrão). Precisa do `filmcraft-cli`
+(github.com/storytold/filmcraft, `cargo build --release -p filmcraft-cli`, ~10 min; caminho em `FILMCRAFT_CLI` ou `filmcraft.cli`).
+Escolha 5-12 trechos (de preferência de 15-40s) do vídeo ORIGINAL, em ordem, e escreva no revisao.json:
+`"produzido": {"nome": "resumo", "trechos": [{"inicio": "h:mm:ss", "fim": "h:mm:ss"}], "transicao": {"efeito": "cross_dissolve", "quadros": 15}, "kbps": 6000}`
+```bash
+python -m cortes produzir entrada/<nome>.mp4     # -> saida/<nome>/produzido/<nome>.mp4 + .fcproj (editável na janela do FilmCraft)
+```
+Limites: horizontal na resolução do original (sem reenquadrar pro vertical), renderiza só na CPU (~0,8x tempo real em 4 núcleos,
+1080p), sem título/legenda automáticos (use Remotion pra isso). Precisa do vídeo bruto: baixe de novo se já foi apagado.
+
 ## 5. Devolver pro Drive
 - `create_file` pasta: `contentMimeType: application/vnd.google-apps.folder`, `parentId` = Editados, título = nome do vídeo.
 - Cada mp4/srt: `base64Content: "sha256:<hash>:<caminho absoluto>"` (o app preenche; NUNCA cole base64),

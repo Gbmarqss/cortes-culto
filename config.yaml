@@ -103,3 +103,7 @@ publicacao:
   pix: "Pix (CNPJ): 34.107.987/0001-60"
   whatsapp: ""                # PREENCHER: link completo wa.me/... para quem vem pela primeira vez
   hashtags_youtube: "#pregação #pibmadureira"   # o Claude acrescenta 2 do tema (ex.: #reforma #graça)
+
+# Edição produzida opcional (python -m cortes produzir): precisa do filmcraft-cli compilado.
+filmcraft:
+  cli: ""                     # caminho do filmcraft-cli (ou use a variável FILMCRAFT_CLI / PATH)
