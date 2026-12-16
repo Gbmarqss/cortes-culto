@@ -1,6 +1,6 @@
 """
 Uso:
-  python -m cortes baixar <id_do_drive> [nome]        # baixa pelo link do Drive -> entrada/
+  python -m cortes baixar <id_do_drive|link> [nome]   # id do Drive, ou link do YouTube (yt-dlp) -> entrada/
   python -m cortes preparar entrada/video.mp4         # transcreve + gera revisao_base.txt
   python -m cortes finalizar entrada/video.mp4 [--revisao saida/video/revisao.json]
   python -m cortes auto entrada/video.mp4             # tudo sem revisão (100% script)
@@ -16,7 +16,28 @@ from .util import carregar_config
 RAIZ = Path(__file__).resolve().parent.parent
 
 
+def baixar_link(url, nome=None):
+    """Link de YouTube (ou outro site que o yt-dlp suporte) -> entrada/. Melhor rodar no seu computador:
+    de servidores em nuvem o YouTube costuma recusar o download (HTTP 403)."""
+    import shutil
+    if not shutil.which("yt-dlp"):
+        raise SystemExit("yt-dlp não encontrado: pip install -U yt-dlp")
+    destino = RAIZ / "entrada" / (nome or "%(id)s.mp4")
+    destino.parent.mkdir(exist_ok=True)
+    cmd = ["yt-dlp", "--no-playlist", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+           "--merge-output-format", "mp4", "-o", str(destino), "--print", "after_move:filepath", url]
+    if shutil.which("node") or shutil.which("deno"):  # runtime JS que o yt-dlp usa pro YouTube
+        cmd[1:1] = ["--js-runtimes", "deno" if shutil.which("deno") else "node"]
+    r = subprocess.run(cmd)
+    if r.returncode:
+        raise SystemExit("O yt-dlp não conseguiu baixar (HTTP 403 é comum em servidores em nuvem). "
+                         "Baixe no seu computador (yt-dlp <link>) e coloque o arquivo em entrada/ "
+                         "ou suba no Drive Brutos.")
+
+
 def baixar(file_id, nome=None):
+    if str(file_id).startswith(("http://", "https://")):
+        return baixar_link(file_id, nome)
     destino = RAIZ / "entrada" / (nome or f"{file_id}.mp4")
     destino.parent.mkdir(exist_ok=True)
     url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"

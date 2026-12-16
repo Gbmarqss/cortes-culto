@@ -30,7 +30,7 @@ Modelo do Whisper (~500 MB) baixa sozinho na 1ª transcrição. Detector de rost
 - `search_files`: `parentId = '<Brutos>' and mimeType contains 'video/'`, `excludeContentSnippets: true`.
 - Já processado = existe em Editados uma subpasta com o nome do vídeo. Não reprocessar.
 - NUNCA `download_file_content` em vídeo (vem em base64 pra conversa = token caríssimo).
-- Link do YouTube: o YouTube bloqueia download daqui (403). Peça o arquivo no Brutos.
+- Link do YouTube: `python -m cortes baixar <link> <nome>.mp4` usa o yt-dlp. Testado em 16/12: daqui (nuvem) o YouTube devolve 403 no download; no computador do usuário deve funcionar. Se der 403, peça o arquivo no Brutos.
 
 ## 2. Baixar + preparar (rode em BACKGROUND: live de 2-3h leva ~40-90 min)
 ```bash
