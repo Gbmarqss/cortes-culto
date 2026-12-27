@@ -34,6 +34,8 @@ def main():
     ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
     ap.add_argument("--revisao")
     ap.add_argument("--so-cortes", action="store_true", help="refaz só os verticais")
+    ap.add_argument("--modo", choices=["rapido", "completo"],
+                    help="vídeo do YouTube: rapido = copia a imagem | completo = recria (corta pausas, filtros)")
     ap.add_argument("--saida", default=str(RAIZ / "saida"))
     ap.add_argument("--config", default=str(RAIZ / "config.yaml"))
     a = ap.parse_args()
@@ -43,6 +45,8 @@ def main():
 
     from . import pipeline
     cfg = carregar_config(a.config)
+    if a.modo:
+        cfg["edicao"]["modo_youtube"] = a.modo
     pasta = Path(a.saida) / Path(a.alvo).stem
     if a.etapa == "preparar":
         pipeline.preparar(a.alvo, pasta, cfg)

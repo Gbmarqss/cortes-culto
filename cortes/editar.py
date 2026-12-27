@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .util import run
+from .util import opcao_filtro, run
 
 
 def segmentos_fala(palavras, dur, pausa_max, folga, fps):
@@ -116,13 +116,28 @@ def _medir_loudnorm(video, grafo_audio, ss, t, alvo):
         cmd += ["-ss", f"{ss:.4f}"]
     if t is not None:
         cmd += ["-t", f"{t:.4f}"]
-    cmd += ["-i", video, "-vn", "-filter_complex_script", str(script), "-map", "[a]", "-f", "null", "-"]
+    cmd += ["-i", video, "-vn", opcao_filtro(), str(script), "-map", "[a]", "-f", "null", "-"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     script.unlink(missing_ok=True)
     m = re.findall(r"\{[^{}]*\}", r.stderr)
     if r.returncode != 0 or not m:
         return None
     return json.loads(m[-1])
+
+
+def _loudnorm(video, grafo_audio, ss, t, cfg_ed):
+    """Filtro de normalização; com `loudnorm_2passos`, mede antes e normaliza linear (sem "bombear")."""
+    alvo = cfg_ed["loudness"]
+    norm = f"loudnorm=I={alvo}:TP=-1.5:LRA=11"
+    if (cfg_ed.get("audio") or {}).get("loudnorm_2passos"):
+        m = _medir_loudnorm(video, grafo_audio, ss, t, alvo)
+        if m:
+            norm += (f":measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+                     f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
+                     f":offset={m['target_offset']}:linear=true")
+        else:
+            print("   AVISO: medição de volume falhou; normalizando em 1 passada.", flush=True)
+    return norm
 
 
 def renderizar(video, segs, saida, cfg_ed, cadeia_video="[v0]format=yuv420p[v]",
@@ -136,14 +151,7 @@ def renderizar(video, segs, saida, cfg_ed, cadeia_video="[v0]format=yuv420p[v]",
     trat = cadeia_audio(cfg_ed)
     audio = (f"[0:a]aresample=48000,asetnsamples=n={spf}:p=0,aselect='{sel}',asetpts=N/SR/TB"
              + (f",{trat}" if trat else ""))
-    alvo = cfg_ed["loudness"]
-    norm = f"loudnorm=I={alvo}:TP=-1.5:LRA=11"
-    if (cfg_ed.get("audio") or {}).get("loudnorm_2passos"):
-        m = _medir_loudnorm(video, audio, ss, t, alvo)
-        if m:  # 2ª passada linear: volume constante, sem "bombear"
-            norm += (f":measured_I={m['input_i']}:measured_TP={m['input_tp']}"
-                     f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
-                     f":offset={m['target_offset']}:linear=true")
+    norm = _loudnorm(video, audio, ss, t, cfg_ed)
     grafo = (
         f"[0:v]fps={fps},select='{sel}',setpts=N/{fps}/TB" + (f",{img}" if img else "")
         + f"[v0];\n{cadeia_video};\n"
@@ -157,10 +165,48 @@ def renderizar(video, segs, saida, cfg_ed, cadeia_video="[v0]format=yuv420p[v]",
         cmd += ["-ss", f"{ss:.4f}"]
     if t is not None:
         cmd += ["-t", f"{t:.4f}"]
-    cmd += ["-i", video, "-filter_complex_script", str(script), "-map", "[v]", "-map", "[a]",
+    cmd += ["-i", video, opcao_filtro(), str(script), "-map", "[v]", "-map", "[a]",
             "-c:v", "libx264", "-preset", cfg_ed.get("preset", "veryfast"), "-crf", str(crf),
             "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
             "-color_trc", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", cfg_ed.get("audio_bitrate", "160k"), "-movflags", "+faststart", saida]
     run(cmd)
     script.unlink(missing_ok=True)
+
+
+def keyframe_antes(video, t, janela=30):
+    """Último keyframe em ou antes de `t` (s). Vídeo copiado só pode começar num keyframe."""
+    a = max(0.0, t - janela)
+    saida = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "packet=pts_time,flags", "-of", "csv=p=0", "-read_intervals", f"{a:.3f}%{t + 1:.3f}", video])
+    ks = []
+    for linha in saida.splitlines():
+        pts, _, flags = linha.partition(",")
+        if flags.startswith("K") and pts != "N/A" and float(pts) <= t + 0.001:
+            ks.append(float(pts))
+    if not ks:
+        raise RuntimeError(f"Nenhum keyframe nos {janela}s antes de {t:.1f}s: use --modo completo.")
+    return max(ks)
+
+
+def renderizar_rapido(video, ini, fim, saida, cfg_ed):
+    """Copia a imagem sem recriar e trata só o áudio. Não corta pausas nem mexe na imagem.
+    Começa no keyframe anterior a `ini` (até alguns segundos antes), mudo até a fala começar.
+    Devolve o tempo do original que virou o 0 do vídeo gerado."""
+    if (cfg_ed.get("video") or {}).get("lut"):
+        print("   AVISO: modo rápido não aplica LUT; use --modo completo.", flush=True)
+    k = keyframe_antes(video, ini)
+    T, f = fim - k, cfg_ed.get("fade", 0.6)
+    trat = cadeia_audio(cfg_ed)
+    audio = (f"[0:a]aresample=48000,afade=in:st={max(ini - k - 0.1, 0):.3f}:d=0.1"
+             + (f",{trat}" if trat else ""))
+    norm = _loudnorm(video, audio, k, T, cfg_ed)
+    script = Path(saida).with_suffix(".filtro.txt")
+    script.write_text(f"{audio},{norm},aresample=48000,afade=out:st={max(T - f, 0):.3f}:d={f}[a]",
+                      encoding="utf-8")
+    # +5 ms: um seek arredondado pra baixo do keyframe cairia no keyframe anterior
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{k + 0.005:.4f}", "-t", f"{T:.4f}", "-i", video,
+         opcao_filtro(), str(script), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy",
+         "-c:a", "aac", "-b:a", cfg_ed.get("audio_bitrate", "160k"), "-movflags", "+faststart", saida])
+    script.unlink(missing_ok=True)
+    return k

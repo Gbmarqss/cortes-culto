@@ -16,6 +16,12 @@ Claude só faz o que script não faz bem: revisar texto, achar início/fim da pr
 | `cortes/NN_*.mp4` | verticais 1080x1920 tela cheia seguindo o pregador, legenda discreta, sem título na tela |
 | `publicacao.md` | títulos e descrições (YouTube + cada corte) |
 
+## Modo do vídeo do YouTube (`edicao.modo_youtube` ou `--modo`)
+- `rapido` (padrão): copia a imagem, trata só o áudio. Poucos minutos. Não corta pausas, sem fade/filtros de imagem/LUT;
+  começa até ~5 s antes da fala, mudo (só dá pra iniciar num keyframe).
+- `completo`: recria tudo (~45 min por hora de pregação no notebook). Use se precisar de LUT, filtros ou pausas cortadas.
+Os verticais sempre são recriados.
+
 ## Qualidade (config.yaml → `edicao`)
 Já vem ligado: tratamento de voz (`edicao.audio`: passa-alta 80 Hz, redução de ruído, EQ, de-esser, compressor,
 loudnorm em 2 passadas), melhoria de imagem (`edicao.video`: redução de ruído + nitidez leve) e x264 `preset: slow`

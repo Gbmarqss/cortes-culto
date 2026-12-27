@@ -1,3 +1,4 @@
+import functools
 import json
 import re
 import subprocess
@@ -19,6 +20,14 @@ def run(cmd, **kw):
     if r.returncode != 0:
         raise RuntimeError(f"Falhou ({r.returncode}): {cmd[0]}\n{r.stderr[-3000:]}")
     return r.stdout
+
+
+@functools.lru_cache(maxsize=None)
+def opcao_filtro():
+    """Opção pra ler o grafo de filtros de um arquivo. ffmpeg 7+ usa `-/filter_complex`
+    (o antigo `-filter_complex_script` foi removido no 8)."""
+    m = re.match(r"ffmpeg version n?(\d+)\.", run(["ffmpeg", "-version"]))
+    return "-filter_complex_script" if m and int(m.group(1)) < 7 else "-/filter_complex"
 
 
 def duracao(video):

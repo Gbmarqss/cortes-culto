@@ -11,6 +11,8 @@ transcricao:
 
 edicao:
   gerar_editada: true         # gera a pregação inteira sem os silêncios
+  modo_youtube: "rapido"      # rapido = copia a imagem e trata só o áudio (minutos; não corta pausas nem aplica edicao.video)
+                              # completo = recria tudo (corta pausas, filtros de imagem, fade; ~45 min por hora de pregação)
   pausa_max: 1.0              # verticais: silêncio maior que isso (s) é cortado
   pausa_max_youtube: 2.0      # YouTube: só corta pausa longa (fica natural)
   fade: 0.6                   # fade de entrada/saída no vídeo do YouTube (s)

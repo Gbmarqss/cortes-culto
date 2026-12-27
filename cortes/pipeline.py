@@ -168,15 +168,24 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
 
     if youtube and ed.get("gerar_editada", True) and segs_yt:
         out = pasta / "pregacao_youtube.mp4"
-        ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
-        mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
-        T = mapa_y.total
-        print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
-        f = ed.get("fade", 0.6)
-        editar.renderizar(video, sub_y, str(out), ed,
-                          f"[v0]fade=in:st=0:d={f},fade=out:st={max(T - f, 0):.2f}:d={f},format=yuv420p[v]",
-                          ss=ini_y, t=sub_y[-1][1] + 0.1, crf=ed.get("crf_youtube", 20),
-                          audio_extra=f"afade=in:st=0:d={f},afade=out:st={max(T - f, 0):.2f}:d={f}")
+        modo = ed.get("modo_youtube", "completo")
+        if modo not in ("rapido", "completo"):
+            raise ValueError(f"edicao.modo_youtube inválido: {modo!r} (use rapido ou completo)")
+        if modo == "rapido":
+            a, b = max(ini_p, segs_yt[0][0]), min(fim_p, segs_yt[-1][1])
+            print(f"== Vídeo do YouTube, modo rápido ({hms(b - a)}): copia a imagem, trata o áudio…", flush=True)
+            k = editar.renderizar_rapido(video, a, b, str(out), ed)
+            mapa_y = editar.Mapa([[0.0, b - k]], deslocamento=k)
+        else:
+            ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
+            mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
+            T = mapa_y.total
+            print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
+            f = ed.get("fade", 0.6)
+            editar.renderizar(video, sub_y, str(out), ed,
+                              f"[v0]fade=in:st=0:d={f},fade=out:st={max(T - f, 0):.2f}:d={f},format=yuv420p[v]",
+                              ss=ini_y, t=sub_y[-1][1] + 0.1, crf=ed.get("crf_youtube", 20),
+                              audio_extra=f"afade=in:st=0:d={f},afade=out:st={max(T - f, 0):.2f}:d={f}")
         # legenda separada: sobe no YouTube como arquivo (não fica gravada na imagem)
         transcrever.srt(pal_preg, pasta / "pregacao_youtube.srt", mapear=mapa_y)
 
