@@ -1,8 +1,8 @@
 """Cantata / musical: edição suave sobre a gravação já cortada entre as câmeras (mesa/OBS).
 
 Padrão: a imagem fica INTEIRA (nada de recorte nem zoom). O script só tira o tempo morto entre as cenas,
-funde uma cena na outra (imagem e som juntos), amacia os cortes secos da mesa e soma efeitos sonoros
-gerados por código (efeitos.py, sem copyright). O som nunca é cortado dentro da cena.
+funde uma cena na outra (imagem e som juntos), amacia os cortes secos da mesa e corrige o som
+(som.py: estouro e volume desigual). O som nunca é cortado dentro da cena.
 
 Uso:  python -m cortes cantata entrada/<video>.mp4 [--previa]     (lê saida/<video>/filme.json)
 {
@@ -10,7 +10,7 @@ Uso:  python -m cortes cantata entrada/<video>.mp4 [--previa]     (lê saida/<vi
  "fusao": 1.6,                 # segundos de fusão entre cenas
  "amaciar": 0.3,               # corte seco entre câmeras vira passagem curta (0 = deixa seco)
  "cenas": [{"inicio": "h:mm:ss", "fim": "h:mm:ss", "titulo": "opcional", "entrada": "dissolve|preto"}],
- "efeitos": [{"tempo": "h:mm:ss.s", "som": "impacto", "volume": 0}]      # tempo do vídeo ORIGINAL
+ "som": {"forca": 0.5, "sobe": 6, "desce": 8}      # opcional: quanto equilibra o volume (0 = não mexe; dB máximos)
 }
 Só pra gravação de UMA câmera aberta: "recorte": true cria planos geral/médio/fechado em 2,39:1
 (aí valem também "area", "ignorar" e, por cena, "tipo", "ritmo", "foco")."""
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import camera, efeitos, legenda
+from . import camera, legenda, som
 from .util import duracao, hms, ler_json
 
 L, A = 1920, 1080                      # montar() troca pra 1920x804 quando "recorte": true
@@ -252,30 +252,6 @@ def amaciar(imgs, fps, dur):
         print(f"   {achados} corte(s) seco(s) amaciado(s)", flush=True)
 
 
-def momentos(video, filme, destino):
-    """Onde um efeito pode caber: saltos de volume e de luz dentro das cenas (sugestão; quem decide é a revisão)."""
-    linhas = ["# tempo original | o que acontece | intensidade"]
-    for i, c in enumerate(filme["cenas"]):
-        a, b = _tempo(c["inicio"]), _tempo(c["fim"])
-        y, sr = _som(video, a, b, 8000)
-        h = sr // 4
-        db = 20 * np.log10(np.sqrt((y[: len(y) // h * h].reshape(-1, h) ** 2).mean(1)) + 1e-5)
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video), "-an", "-vf",
-                              "fps=4,scale=32:18,format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
-        luz = np.frombuffer(raw, np.uint8).reshape(-1, 576).mean(1)
-        achados = []
-        for nome, v, lim in (("som cresce", db, 9), ("som some (silêncio)", -db, 12), ("luz acende", luz, 28), ("luz apaga", -luz, 28)):
-            for k in range(6, len(v) - 6):
-                d = v[k: k + 6].mean() - v[k - 6: k].mean()
-                viz = [v[j: j + 6].mean() - v[j - 6: j].mean() for j in range(max(6, k - 8), min(len(v) - 6, k + 9))]
-                if d >= lim and d >= max(viz):
-                    achados.append((a + k / 4, nome, d))
-        linhas.append(f"## cena {i + 1} {c.get('titulo', '')} {hms(a)}-{hms(b)}")
-        linhas += [f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:04.1f} | {n} | {d:.0f}" for t, n, d in sorted(achados)]
-    Path(destino).write_text("\n".join(linhas) + "\n", encoding="utf-8")
-    print(f"== Momentos pra efeito sonoro: {destino}", flush=True)
-
-
 def lut(filme, destino):
     """Junta toda a correção de cor numa LUT 3D só (várias vezes mais rápido que a corrente de filtros)."""
     n = 6                                  # haldclut nível 6 -> cubo de 36
@@ -329,7 +305,6 @@ def montar(video, pasta, cfg, previa=False):
     L, A = (1920, 804) if filme.get("recorte") else (1920, 1080)
     linha = planejar(video, filme, fps) if filme.get("recorte") else cenas_inteiras(video, filme, fps)
     if previa:
-        momentos(video, filme, pasta / "momentos.txt")
         return folha_de_planos(video, linha, pasta / "decupagem.jpg", filme)
 
     # linha do tempo: cartela + cenas + créditos
@@ -349,22 +324,6 @@ def montar(video, pasta, cfg, previa=False):
     total = ab + q / fps + enc
     filme["_total"] = total
 
-    def no_filme(t):
-        for k, (a, b) in enumerate(partes):
-            if a <= t <= b:
-                return inicio_cena[k] + t - a
-        return None
-
-    ev = []
-    for e in filme.get("efeitos", []):
-        t = e["filme"] if "filme" in e else no_filme(_tempo(e["tempo"]))
-        if t is None:
-            print(f"   AVISO: efeito {e['som']} em {e['tempo']} está fora das cenas; ignorado.", flush=True)
-        else:
-            ev.append({**e, "t": t})
-    if ev:
-        efeitos.trilha(ev, total, tmp / "efeitos.wav")
-        print(f"== {len(ev)} efeitos sonoros", flush=True)
     ass = tmp / "titulos.ass"
     _titulos(filme, linha, inicio_cena, ass)
     saida = pasta / f"{pasta.name}_filme.mp4"
@@ -372,7 +331,7 @@ def montar(video, pasta, cfg, previa=False):
     camera.renderizar(video, partes, None, saida, L, A, ed, ass=ass, voz=False, crf=filme.get("crf", 18),
                       final=f"{filtro_final(filme)},noise=c0s={filme.get('cor', {}).get('grao', 3)}:c0f=t+u",
                       cru=lut(filme, tmp / "cor.cube"), alvo=filme.get("volume", -16), lra=18, cauda=1.5, emenda=fus,
-                      preset=filme.get("preset", "medium"), efeitos=tmp / "efeitos.wav" if ev else None, antes=ab, depois=enc,
+                      preset=filme.get("preset", "medium"), som=lambda w: som.corrigir(w, filme.get("som")), antes=ab, depois=enc,
                       prontos=_quadros_do_filme(video, filme, linha, partes, fps, ab, enc, fus))
     print(f"== Pronto: {saida} ({hms(total)})", flush=True)
     return saida

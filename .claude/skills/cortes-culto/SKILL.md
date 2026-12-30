@@ -1,6 +1,6 @@
 ---
 name: cortes-culto
-description: Edita vídeos da igreja em dois padrões. PREGAÇÃO - live/culto vira pregação pro YouTube e cortes (Reels/Shorts) com legenda, títulos e descrições. CANTATA - cantata, musical, peça ou apresentação vira um filme contínuo, com imagem inteira, fusões suaves, tratamento de cor e efeitos sonoros sem copyright. Use quando o usuário pedir pra verificar o Drive por vídeo novo, processar/editar/cortar vídeo ou live, editar cantata/musical/teatro, revisar transcrição ou gerar títulos/descrições.
+description: Edita vídeos da igreja em dois padrões. PREGAÇÃO - live/culto vira pregação pro YouTube e cortes (Reels/Shorts) com legenda, títulos e descrições. CANTATA - cantata, musical, peça ou apresentação vira um filme contínuo, com imagem inteira, fusões suaves, tratamento de cor e correção de som (estouro, volume desigual). Use quando o usuário pedir pra verificar o Drive por vídeo novo, processar/editar/cortar vídeo ou live, editar cantata/musical/teatro, revisar transcrição ou gerar títulos/descrições.
 ---
 
 # Cortes do culto — roteiro (siga isto, NÃO explore o código)

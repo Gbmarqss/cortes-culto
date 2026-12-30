@@ -146,8 +146,8 @@ def audio_montado(video, segs, destino, emenda=0.04, cauda=0.35):
     f = min(int(cauda * sr), total)
     if f:
         out[-f:] *= np.linspace(1, 0, f)[:, None] ** 1.5
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-",
-                    "-c:a", "pcm_f32le", str(destino)], input=out.astype(np.float32).tobytes(), check=True)
+    import soundfile as sf
+    sf.write(str(destino), out, sr, subtype="FLOAT", format="RF64")
 
 
 def tratar_audio(wav, cfg_ed, voz=True, alvo=None, lra=11):
@@ -162,9 +162,9 @@ def tratar_audio(wav, cfg_ed, voz=True, alvo=None, lra=11):
     if r.returncode or not m:
         raise RuntimeError(f"Medição de volume falhou:\n{r.stderr[-800:]}")
     d = json.loads(m[-1])
-    if not voz:                           # música: só ganho + limitador, preserva a dinâmica
+    if not voz:                           # música: ganho, compressor leve só nas pancadas e limitador
         g = alvo - float(d["input_i"])
-        return f"volume={g:.2f}dB,alimiter=limit=0.84:attack=5:release=120:level=false"
+        return f"volume={g:.2f}dB,acompressor=threshold=-8dB:ratio=3:attack=4:release=90:knee=4,alimiter=limit=0.84:attack=5:release=120:level=false"
     return (f"{pre}loudnorm=I={alvo}:TP=-1.5:LRA={lra}:measured_I={d['input_i']}:measured_TP={d['input_tp']}"
             f":measured_LRA={d['input_lra']}:measured_thresh={d['input_thresh']}:offset={d['target_offset']}:linear=true")
 
@@ -175,10 +175,10 @@ def _esc(p):
 
 def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", voz=True, crf=19, filtro=None,
                alvo=None, lra=11, cauda=0.35, preset=None, cru="",
-               emenda=0.04, prontos=None, efeitos=None, antes=0.0, depois=0.0):
+               emenda=0.04, prontos=None, som=None, antes=0.0, depois=0.0):
     """segs: [(ini, fim)] no original. cameras(i): [(cx, cy, largura, ganho), ...] do quadro de saída i, em
     pixels do original; mais de uma câmera = dissolve (soma ponderada pelos ganhos; soma < 1 = escurece).
-    prontos: iterador de quadros já montados (ignora `cameras`). efeitos: wav somado depois da normalização.
+    prontos: iterador de quadros já montados (ignora `cameras`). som: função que corrige o wav montado (som.corrigir).
     antes/depois: segundos de silêncio nas pontas (cartela e créditos)."""
     import cv2
     fps = cfg_ed["fps"]
@@ -186,6 +186,8 @@ def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", 
     destino = Path(destino)
     wav = destino.with_suffix(".audio.wav")
     audio_montado(video, segs, wav, emenda=emenda, cauda=cauda)
+    if som:
+        som(wav)
     af = tratar_audio(wav, cfg_ed, voz, alvo, lra)
     vf = ([cru] if cru else []) + ["scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]
     if final:
@@ -193,15 +195,12 @@ def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", 
     if ass:
         vf.append(f"subtitles=filename='{_esc(ass)}':fontsdir='{_esc(FONTES)}'")
     vf.append("format=yuv420p")
-    som = f"[1:a]{af},aresample=48000"
+    trilha = f"[1:a]{af},aresample=48000"
     if antes or depois:
-        som += f",afade=in:d=0.8,adelay={round(antes * 1000)}:all=1,apad=pad_dur={depois}"
-    if efeitos:
-        som += "[prog];[prog][2:a]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=false"
+        trilha += f",afade=in:d=0.8,adelay={round(antes * 1000)}:all=1,apad=pad_dur={depois}"
     enc = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{L}x{A}", "-r", str(fps), "-i", "-",
-         "-i", str(wav)] + (["-i", str(efeitos)] if efeitos else []) +
-        ["-filter_complex", f"[0:v]{','.join(vf)}[v];{som}[a]",
+         "-i", str(wav), "-filter_complex", f"[0:v]{','.join(vf)}[v];{trilha}[a]",
          "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", preset or cfg_ed.get("preset", "medium"),
          "-crf", str(crf), "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
          "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", cfg_ed.get("audio_bitrate", "192k"),
