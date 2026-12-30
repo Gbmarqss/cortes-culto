@@ -174,15 +174,18 @@ def _esc(p):
 
 
 def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", voz=True, crf=19, filtro=None,
-               alvo=None, lra=11, cauda=0.35, preset=None, cru=""):
+               alvo=None, lra=11, cauda=0.35, preset=None, cru="",
+               emenda=0.04, prontos=None, efeitos=None, antes=0.0, depois=0.0):
     """segs: [(ini, fim)] no original. cameras(i): [(cx, cy, largura, ganho), ...] do quadro de saída i, em
-    pixels do original; mais de uma câmera = dissolve (soma ponderada pelos ganhos; soma < 1 = escurece)."""
+    pixels do original; mais de uma câmera = dissolve (soma ponderada pelos ganhos; soma < 1 = escurece).
+    prontos: iterador de quadros já montados (ignora `cameras`). efeitos: wav somado depois da normalização.
+    antes/depois: segundos de silêncio nas pontas (cartela e créditos)."""
     import cv2
     fps = cfg_ed["fps"]
     iw, ih = dimensoes(video)
     destino = Path(destino)
     wav = destino.with_suffix(".audio.wav")
-    audio_montado(video, segs, wav, cauda=cauda)
+    audio_montado(video, segs, wav, emenda=emenda, cauda=cauda)
     af = tratar_audio(wav, cfg_ed, voz, alvo, lra)
     vf = ([cru] if cru else []) + ["scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]
     if final:
@@ -190,9 +193,15 @@ def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", 
     if ass:
         vf.append(f"subtitles=filename='{_esc(ass)}':fontsdir='{_esc(FONTES)}'")
     vf.append("format=yuv420p")
+    som = f"[1:a]{af},aresample=48000"
+    if antes or depois:
+        som += f",afade=in:d=0.8,adelay={round(antes * 1000)}:all=1,apad=pad_dur={depois}"
+    if efeitos:
+        som += "[prog];[prog][2:a]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=false"
     enc = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{L}x{A}", "-r", str(fps), "-i", "-",
-         "-i", str(wav), "-filter_complex", f"[0:v]{','.join(vf)}[v];[1:a]{af},aresample=48000[a]",
+         "-i", str(wav)] + (["-i", str(efeitos)] if efeitos else []) +
+        ["-filter_complex", f"[0:v]{','.join(vf)}[v];{som}[a]",
          "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", preset or cfg_ed.get("preset", "medium"),
          "-crf", str(crf), "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
          "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", cfg_ed.get("audio_bitrate", "192k"),
@@ -200,7 +209,10 @@ def renderizar(video, segs, cameras, destino, L, A, cfg_ed, ass=None, final="", 
     filtro = cadeia_imagem(cfg_ed) if filtro is None else filtro
     i = 0
     try:
-        for a, b in segs:
+        for q in prontos or ():
+            enc.stdin.write(q.tobytes())
+            i += 1
+        for a, b in segs if prontos is None else ():
             for img in quadros(video, a, round((b - a) * fps), fps, iw, ih, filtro):
                 acc, soma = None, 0.0
                 cams = cameras(i)

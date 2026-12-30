@@ -33,7 +33,8 @@ python -m cortes auto entrada/nome.mp4                 # tudo automático, sem r
 ```
 
 ## Ajustes (`config.yaml`)
-- Formato dos verticais: `pessoa` (segue o pregador), `blur` (vídeo inteiro com fundo desfocado) ou `crop` (centro fixo)
+- Formatos dos cortes: `vertical` e/ou `horizontal` (`cortes.formatos`)
+- Cantata/musical: `python -m cortes cantata entrada/video.mp4` (ver `.claude/skills/cortes-culto/cantata.md`)
 - Legenda: tamanho, cor, altura, liga/desliga
 - Vídeo do YouTube (`edicao.modo_youtube`): `rapido` copia a imagem sem recriar e trata só o áudio (padrão, poucos minutos); `completo` corta pausas e aplica os filtros de imagem
 - Quanto de pausa é cortado (`pausa_max` nos verticais, `pausa_max_youtube` no vídeo do YouTube)

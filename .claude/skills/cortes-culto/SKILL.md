@@ -1,12 +1,21 @@
 ---
 name: cortes-culto
-description: Edita a live/vídeo do culto - gera a pregação editada pro YouTube (horizontal) e cortes verticais (Reels/Shorts/TikTok) com enquadramento automático no pregador, legenda discreta, títulos e descrições. Use quando o usuário pedir pra verificar o Drive por vídeo novo, processar/editar/cortar um vídeo ou live, revisar transcrição ou gerar títulos/descrições.
+description: Edita vídeos da igreja em dois padrões. PREGAÇÃO - live/culto vira pregação pro YouTube e cortes (Reels/Shorts) com legenda, títulos e descrições. CANTATA - cantata, musical, peça ou apresentação vira um filme contínuo, com imagem inteira, fusões suaves, tratamento de cor e efeitos sonoros sem copyright. Use quando o usuário pedir pra verificar o Drive por vídeo novo, processar/editar/cortar vídeo ou live, editar cantata/musical/teatro, revisar transcrição ou gerar títulos/descrições.
 ---
 
 # Cortes do culto — roteiro (siga isto, NÃO explore o código)
 
 Projeto: `/home/user/cortes-culto`. Script faz o pesado (Whisper local + OpenCV + ffmpeg, custo zero).
 Claude só faz o que script não faz bem: revisar texto, achar início/fim da pregação, escolher cortes, escrever títulos/descrições.
+
+## Escolha o padrão ANTES de começar
+| Padrão | Quando | Siga |
+|---|---|---|
+| **pregação** (padrão) | culto, live, mensagem, "cortes", "shorts" | este arquivo |
+| **cantata** | usuário disse cantata/musical/peça/teatro/coral, passou `cantata` como argumento, ou o nome do vídeo indica isso | leia `cantata.md` (mesma pasta) e siga SÓ ele; daqui valem as seções 0, 1, "baixar" e 5 |
+
+Na dúvida (culto normal com uma apresentação no meio), pergunte. Nunca use o fluxo de cortes de pregação numa cantata:
+ele reenquadra e corta pausas, e a cantata é pra ficar inteira.
 
 ## Entregas por vídeo
 | Arquivo | Pra quê |
@@ -116,15 +125,6 @@ python -m cortes produzir entrada/<nome>.mp4     # -> saida/<nome>/produzido/<no
 ```
 Limites: horizontal na resolução do original (sem reenquadrar pro vertical), renderiza só na CPU (~0,8x tempo real em 4 núcleos,
 1080p), sem título/legenda automáticos (use Remotion pra isso). Precisa do vídeo bruto: baixe de novo se já foi apagado.
-
-## 4d. Cantata / musical como filme (`cinema.py`)
-Uma câmera aberta vira planos geral/médio/fechado em 2,39:1; corte no fim da frase musical ou na pausa da fala; dissolve no lento;
-preto entre cenas; LUT, brilho difuso, grão; cartela e créditos. O som nunca é cortado dentro da cena.
-1. Mapa: `ffmpeg -skip_frame nokey -i entrada/X.mp4 -vf "select='isnan(prev_selected_t)+gte(t-prev_selected_t,24)',scale=230:-1,drawtext=text='%{pts\\:hms}':fontcolor=yellow,tile=11x12" -fps_mode vfr -frames:v 1 mapa.png`
-2. Escreva `saida/X/filme.json` (formato no topo de `cortes/cinema.py`): cenas só com o que é da peça (fora blackout, troca de cenário, espera),
-   `tipo`, `ritmo`, e `area` = parte da imagem sem QR/letra gravada/intérprete (pode ser por cena). Sem nada gravado na tela: `[0,0,1,1]`.
-3. `python -m cortes cantata entrada/X.mp4 --previa` (~20 s por minuto) -> `decupagem.jpg`: veja plano a plano. Câmera seguindo a pessoa errada = ajuste `ignorar`/`area`/`foco`.
-4. Sem `--previa` renderiza (~3x o tempo do filme em 4 núcleos).
 
 ## 5. Devolver pro Drive
 - `create_file` pasta: `contentMimeType: application/vnd.google-apps.folder`, `parentId` = Editados, título = nome do vídeo.

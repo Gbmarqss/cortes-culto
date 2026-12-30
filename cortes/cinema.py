@@ -1,26 +1,28 @@
-"""Cantata / musical com linguagem de filme, a partir de UMA câmera aberta.
+"""Cantata / musical: edição suave sobre a gravação já cortada entre as câmeras (mesa/OBS).
 
-O diretor (Claude, na revisão) divide a peça em cenas; o script decupa cada cena em planos:
-aberto -> médio -> fechado, trocando no fim da frase musical (ou na pausa da fala), nunca "a cada X segundos".
-O som é a linha-mestra: dentro da cena ele nunca é cortado, então não há como perder sincronismo.
+Padrão: a imagem fica INTEIRA (nada de recorte nem zoom). O script só tira o tempo morto entre as cenas,
+funde uma cena na outra (imagem e som juntos), amacia os cortes secos da mesa e soma efeitos sonoros
+gerados por código (efeitos.py, sem copyright). O som nunca é cortado dentro da cena.
 
-Uso:  python -m cortes cantata entrada/<video>.mp4     (lê saida/<video>/filme.json)
+Uso:  python -m cortes cantata entrada/<video>.mp4 [--previa]     (lê saida/<video>/filme.json)
 {
- "titulo": "O Presente", "subtitulo": "Cantata de Natal", "creditos": ["PIB Madureira", "2026"],
- "area": [0.0, 0.0, 0.9, 0.83],            # parte útil da imagem: deixa de fora QR, letra gravada etc.
- "ignorar": [[0.0, 0.3, 0.14, 1.0]],       # quem a câmera não deve seguir (intérprete, plateia)
- "cenas": [{"inicio": "h:mm:ss", "fim": "h:mm:ss", "tipo": "fala|musica", "ritmo": "lento|medio|vivo",
-            "titulo": "opcional", "entrada": "preto|dissolve|corte", "foco": "grupo|pessoa"}]
-}"""
+ "titulo": "O Presente", "subtitulo": "Cantata de Natal", "creditos": ["O Presente", "PIB Madureira"],
+ "fusao": 1.6,                 # segundos de fusão entre cenas
+ "amaciar": 0.3,               # corte seco entre câmeras vira passagem curta (0 = deixa seco)
+ "cenas": [{"inicio": "h:mm:ss", "fim": "h:mm:ss", "titulo": "opcional", "entrada": "dissolve|preto"}],
+ "efeitos": [{"tempo": "h:mm:ss.s", "som": "impacto", "volume": 0}]      # tempo do vídeo ORIGINAL
+}
+Só pra gravação de UMA câmera aberta: "recorte": true cria planos geral/médio/fechado em 2,39:1
+(aí valem também "area", "ignorar" e, por cena, "tipo", "ritmo", "foco")."""
 import subprocess
 from pathlib import Path
 
 import numpy as np
 
-from . import camera, legenda
-from .util import duracao, hms, ler_json, run
+from . import camera, efeitos, legenda
+from .util import duracao, hms, ler_json
 
-L, A = 1920, 804                       # 2.39:1
+L, A = 1920, 1080                      # montar() troca pra 1920x804 quando "recorte": true
 RITMO = {"lento": (8, 15), "medio": (5.5, 10), "vivo": (3.5, 7)}      # duração mínima/máxima do plano (s)
 ZOOM = {"aberto": 1.0, "medio": 1.45, "fechado": 1.95}                # teto pensado pra fonte 1080p
 
@@ -212,20 +214,86 @@ def cor(filme):
     return ",".join(f)
 
 
+def cenas_inteiras(video, filme, fps):
+    """Sem recorte: cada cena é um plano só, com o quadro inteiro."""
+    iw, ih = camera.dimensoes(video)
+    c0, out = (iw / 2, ih / 2, float(iw)), []
+    for i, c in enumerate(filme["cenas"]):
+        a, b = round(_tempo(c["inicio"]) * fps) / fps, round(_tempo(c["fim"]) * fps) / fps
+        if b - a < 2:
+            raise SystemExit(f"Cena {i + 1} com menos de 2 s: confira inicio/fim no filme.json.")
+        out.append({"a": a, "b": b, "cam0": c0, "cam1": c0, "entrada": c.get("entrada", "preto" if i == 0 else "dissolve"),
+                    "tipo": "inteiro", "cena": i, "nova_cena": True, "trans": 0, "luz": 0})
+    return out
+
+
+def amaciar(imgs, fps, dur):
+    """Corte seco da mesa -> passagem curta: o último quadro da câmera anterior se desfaz sobre a nova.
+    Compara a ESTRUTURA da imagem (correlação), então mudança de luz ou blackout não conta como corte."""
+    import cv2
+    n, ant, ant_p, resto, seguro, achados, normal = max(1, int(dur * fps)), None, None, 0, None, 0, 1.0
+    for img in imgs:
+        peq = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (96, 54), interpolation=cv2.INTER_AREA).astype(np.float32)
+        z = cv2.GaussianBlur(peq, (0, 0), 1.2)
+        if ant_p is not None and dur and z.std() > 6 and ant_p.std() > 6:
+            c = np.corrcoef(z.ravel(), ant_p.ravel())[0, 1]
+            if c < 0.75 and normal - c > 0.2:   # salto isolado; dança rápida baixa o `normal` junto e não conta
+                seguro, resto, achados = ant.copy(), n, achados + 1
+            else:
+                normal = 0.9 * normal + 0.1 * c
+        ant, ant_p = img, z
+        if resto:
+            u = resto / (n + 1)
+            u = u * u * (3 - 2 * u)
+            img = cv2.addWeighted(seguro, u, img, 1 - u, 0)
+            resto -= 1
+        yield img
+    if achados:
+        print(f"   {achados} corte(s) seco(s) amaciado(s)", flush=True)
+
+
+def momentos(video, filme, destino):
+    """Onde um efeito pode caber: saltos de volume e de luz dentro das cenas (sugestão; quem decide é a revisão)."""
+    linhas = ["# tempo original | o que acontece | intensidade"]
+    for i, c in enumerate(filme["cenas"]):
+        a, b = _tempo(c["inicio"]), _tempo(c["fim"])
+        y, sr = _som(video, a, b, 8000)
+        h = sr // 4
+        db = 20 * np.log10(np.sqrt((y[: len(y) // h * h].reshape(-1, h) ** 2).mean(1)) + 1e-5)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video), "-an", "-vf",
+                              "fps=4,scale=32:18,format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        luz = np.frombuffer(raw, np.uint8).reshape(-1, 576).mean(1)
+        achados = []
+        for nome, v, lim in (("som cresce", db, 9), ("som some (silêncio)", -db, 12), ("luz acende", luz, 28), ("luz apaga", -luz, 28)):
+            for k in range(6, len(v) - 6):
+                d = v[k: k + 6].mean() - v[k - 6: k].mean()
+                viz = [v[j: j + 6].mean() - v[j - 6: j].mean() for j in range(max(6, k - 8), min(len(v) - 6, k + 9))]
+                if d >= lim and d >= max(viz):
+                    achados.append((a + k / 4, nome, d))
+        linhas.append(f"## cena {i + 1} {c.get('titulo', '')} {hms(a)}-{hms(b)}")
+        linhas += [f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:04.1f} | {n} | {d:.0f}" for t, n, d in sorted(achados)]
+    Path(destino).write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    print(f"== Momentos pra efeito sonoro: {destino}", flush=True)
+
+
 def lut(filme, destino):
     """Junta toda a correção de cor numa LUT 3D só (várias vezes mais rápido que a corrente de filtros)."""
     n = 6                                  # haldclut nível 6 -> cubo de 36
     raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"haldclutsrc={n}", "-frames:v", "1", "-vf",
                           f"format=gbrp10,{cor(filme)},format=rgb48le", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
     v = np.frombuffer(raw, np.uint16).reshape(-1, 3) / 65535
+    g = np.arange(n * n) / (n * n - 1)     # mistura com a imagem original: a live já sai do OBS com LUT
+    neutro = np.stack([np.tile(g, n ** 4), np.tile(np.repeat(g, n * n), n * n), np.repeat(g, n ** 4)], 1)
+    k = filme.get("cor", {}).get("intensidade", 1.0 if filme.get("recorte") else 0.45)
+    v = neutro + (v - neutro) * k
     Path(destino).write_text(f"LUT_3D_SIZE {n * n}\n" + "\n".join(f"{a:.5f} {b:.5f} {c:.5f}" for a, b, c in v) + "\n")
     return f"lut3d=file='{camera._esc(destino)}'"
 
 
 def filtro_final(filme):
-    b = filme.get("cor", {}).get("brilho_difuso", 0.16)
+    b = filme.get("cor", {}).get("brilho_difuso", 0.16 if filme.get("recorte") else 0.08)
     return (f"split[x][y];[y]scale=iw/4:-2,gblur=sigma=9,scale={L}:{A}[z];"
-            f"[x][z]blend=all_mode=screen:c0_opacity={b}:c1_opacity=0:c2_opacity=0,vignette=angle=PI/7")
+            f"[x][z]blend=all_mode=screen:c0_opacity={b}:c1_opacity=0:c2_opacity=0,vignette=angle={'PI/7' if filme.get('recorte') else 'PI/10'}")
 
 
 def _titulos(filme, planos, inicio_cena, caminho):
@@ -253,84 +321,132 @@ def _titulos(filme, planos, inicio_cena, caminho):
 
 
 def montar(video, pasta, cfg, previa=False):
+    global L, A
     filme = ler_json(pasta / "filme.json")
     video, ed = str(Path(video).resolve()), dict(cfg["edicao"])
-    fps, D = ed["fps"], duracao(video)
-    (pasta / ".tmp").mkdir(parents=True, exist_ok=True)
-    planos = planejar(video, filme, fps)
+    fps, tmp = ed["fps"], pasta / ".tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    L, A = (1920, 804) if filme.get("recorte") else (1920, 1080)
+    linha = planejar(video, filme, fps) if filme.get("recorte") else cenas_inteiras(video, filme, fps)
     if previa:
-        return folha_de_planos(video, planos, pasta / "decupagem.jpg", filme)
+        momentos(video, filme, pasta / "momentos.txt")
+        return folha_de_planos(video, linha, pasta / "decupagem.jpg", filme)
 
-    # linha do tempo: cartela (preto) + cenas (som contínuo dentro de cada uma) + créditos
+    # linha do tempo: cartela + cenas + créditos
     ab = filme.get("abertura", 5.0) if filme.get("titulo") else 0
     enc = filme.get("encerramento", 5.0) if filme.get("creditos") else 0
-    partes, inicio_cena, linha, q = [], {}, [], 0
-    for i, c in enumerate(filme["cenas"]):
-        ps = [p for p in planos if p["cena"] == i]
+    partes, inicio_cena, q = [], {}, 0
+    for i in range(len(filme["cenas"])):
+        ps = [p for p in linha if p["cena"] == i]
         inicio_cena[i] = ab + q / fps
         partes.append((ps[0]["a"], ps[-1]["b"]))
         for p in ps:
             p["q0"] = q
             q += round((p["b"] - p["a"]) * fps)
             p["q1"] = q
-            linha.append(p)
-    filme["_total"] = ab + q / fps + enc
-    qual = np.zeros(q, int)
-    for i, p in enumerate(linha):
-        qual[p["q0"]:p["q1"]] = i
+    menor = min(b - a for a, b in partes)
+    fus = min(filme.get("fusao", 1.6), menor / 2) if len(partes) > 1 else 0.04
+    total = ab + q / fps + enc
+    filme["_total"] = total
 
-    def cam_de(p, i):
-        u = min(max((i - p["q0"]) / max(1, p["q1"] - p["q0"]), -0.2), 1.2)
-        return tuple(a + (b - a) * u for a, b in zip(p["cam0"], p["cam1"]))
+    def no_filme(t):
+        for k, (a, b) in enumerate(partes):
+            if a <= t <= b:
+                return inicio_cena[k] + t - a
+        return None
 
-    def cams(i):
-        k = qual[i]
-        p, prox = linha[k], linha[k + 1] if k + 1 < len(linha) else None
-        ant = linha[k - 1] if k else None
-        g, out = 1.0, []
-        n = int(p["trans"] * fps)
-        if p["entrada"] == "preto" and i - p["q0"] < n:
-            g = 0.5 - 0.5 * np.cos(np.pi * (i - p["q0"]) / n)
-        if (prox is None or prox["entrada"] == "preto") and p["q1"] - i <= int(1.2 * fps):
-            g *= 0.5 - 0.5 * np.cos(np.pi * (p["q1"] - i) / int(1.2 * fps))
-        # dissolve dentro da cena: os dois enquadramentos do MESMO instante, centrado no ponto do corte
-        m = n // 2
-        if p["entrada"] == "dissolve" and not p["nova_cena"] and i - p["q0"] < m:
-            u = 0.5 + 0.5 * (i - p["q0"]) / m
-            u = u * u * (3 - 2 * u)
-            return [(*cam_de(ant, i), g * (1 - u)), (*cam_de(p, i), g * u)]
-        if prox and prox["entrada"] == "dissolve" and not prox["nova_cena"]:
-            m2 = int(prox["trans"] * fps) // 2
-            if p["q1"] - i <= m2:
-                u = 0.5 - 0.5 * (p["q1"] - i) / m2
-                u = u * u * (3 - 2 * u)
-                return [(*cam_de(p, i), g * (1 - u)), (*cam_de(prox, i), g * u)]
-        if p["nova_cena"] and p["entrada"] == "dissolve" and i - p["q0"] < n // 2 and ant:
-            g = 0.35 + 0.65 * (i - p["q0"]) / (n // 2)       # mudança de cena rápida: mergulho curto
-        return [(*cam_de(p, i), g)]
-
-    miolo = pasta / ".tmp" / "miolo.mp4"
-    camera.renderizar(video, partes, cams, miolo, L, A, ed, final=filtro_final(filme), voz=False, crf=13,
-                      cru=lut(filme, pasta / ".tmp" / "cor.cube"),
-                      filtro="hqdn3d=2:1.5:5:4", alvo=filme.get("volume", -16), lra=18, cauda=1.2,
-                      preset="veryfast")
-    ass = pasta / ".tmp" / "titulos.ass"
+    ev = []
+    for e in filme.get("efeitos", []):
+        t = e["filme"] if "filme" in e else no_filme(_tempo(e["tempo"]))
+        if t is None:
+            print(f"   AVISO: efeito {e['som']} em {e['tempo']} está fora das cenas; ignorado.", flush=True)
+        else:
+            ev.append({**e, "t": t})
+    if ev:
+        efeitos.trilha(ev, total, tmp / "efeitos.wav")
+        print(f"== {len(ev)} efeitos sonoros", flush=True)
+    ass = tmp / "titulos.ass"
     _titulos(filme, linha, inicio_cena, ass)
     saida = pasta / f"{pasta.name}_filme.mp4"
-    T = q / fps
-    # emenda entre cenas: 0,25 s de descida/subida no som pra não haver tranco
-    vol = "".join(f",volume='if(between(t,{t0 - 0.3:.2f},{t0 + 0.3:.2f}),abs(t-{t0:.2f})/0.3,1)':eval=frame"
-                  for t0 in [inicio_cena[i] - ab for i in range(1, len(partes))])
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(miolo), "-filter_complex",
-         f"[0:v]noise=c0s={filme.get('cor', {}).get('grao', 5)}:c0f=t+u,tpad=start_duration={ab}:stop_duration={enc}:color=black,"
-         f"subtitles=filename='{camera._esc(ass)}':fontsdir='{camera._esc(camera.FONTES)}',format=yuv420p[v];"
-         f"[0:a]afade=in:d=1.0{vol},adelay={int(ab * 1000)}:all=1,apad=pad_dur={enc}[a]",
-         "-map", "[v]", "-map", "[a]", "-t", f"{ab + T + enc:.3f}", "-c:v", "libx264", "-preset", filme.get("preset", "medium"),
-         "-crf", str(filme.get("crf", 18)), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-         "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(saida)])
-    miolo.unlink()
-    print(f"== Pronto: {saida} ({hms(ab + T + enc)}, {len(linha)} planos)", flush=True)
+    print(f"== Montando {hms(total)} em {len(partes)} cenas…", flush=True)
+    camera.renderizar(video, partes, None, saida, L, A, ed, ass=ass, voz=False, crf=filme.get("crf", 18),
+                      final=f"{filtro_final(filme)},noise=c0s={filme.get('cor', {}).get('grao', 3)}:c0f=t+u",
+                      cru=lut(filme, tmp / "cor.cube"), alvo=filme.get("volume", -16), lra=18, cauda=1.5, emenda=fus,
+                      preset=filme.get("preset", "medium"), efeitos=tmp / "efeitos.wav" if ev else None, antes=ab, depois=enc,
+                      prontos=_quadros_do_filme(video, filme, linha, partes, fps, ab, enc, fus))
+    print(f"== Pronto: {saida} ({hms(total)})", flush=True)
     return saida
+
+
+def _quadros_do_filme(video, filme, linha, partes, fps, ab, enc, fus):
+    """Gera os quadros prontos: cartela preta, cenas fundidas umas nas outras, créditos."""
+    import cv2
+    iw, ih = camera.dimensoes(video)
+    D, preto, m = duracao(video), np.zeros((A, L, 3), np.uint8), int(fus * fps / 2)
+    suave = lambda u: 0.5 - 0.5 * np.cos(np.pi * min(max(u, 0.0), 1.0))
+
+    def enquadrar(img, cam):
+        cx, cy, larg = cam
+        if abs(larg - iw) < 1 and (iw, ih) == (L, A):
+            return img
+        e = L / larg
+        return cv2.warpAffine(img, np.float32([[e, 0, L / 2 - cx * e], [0, e, A / 2 - cy * e]]), (L, A),
+                              flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+    def cena(k):
+        """Quadros da cena k com sobra de m quadros em cada ponta que se funde: (índice relativo, imagem)."""
+        a, b = partes[k]
+        n, antes, depois = round((b - a) * fps), m if k else 0, m if k + 1 < len(partes) else 0
+        falta = max(0, antes - int(a * fps))                  # início do arquivo: congela em vez de estourar
+        fonte = camera.quadros(video, a - (antes - falta) / fps, n + antes - falta + depois, fps, iw, ih, "hqdn3d=1.5:1:4:3")
+        if not filme.get("recorte"):
+            fonte = amaciar(fonte, fps, filme.get("amaciar", 0.3))
+        ps, j, img = [p for p in linha if p["cena"] == k], 0, None
+        for r in range(-antes, n + depois):
+            if img is None or r >= -antes + falta:
+                img = next(fonte)
+            i = ps[0]["q0"] + r
+            while j + 1 < len(ps) and i >= ps[j]["q1"]:
+                j += 1
+            p = ps[j]
+            cam = lambda p: tuple(x + (y - x) * min(max((i - p["q0"]) / (p["q1"] - p["q0"]), -0.2), 1.2)
+                                  for x, y in zip(p["cam0"], p["cam1"]))
+            out, h = enquadrar(img, cam(p)), int(p["trans"] * fps) // 2
+            # troca de plano dentro da cena (só existe com "recorte"): dissolve entre enquadramentos do mesmo instante
+            if h and not p["nova_cena"] and p["entrada"] == "dissolve" and i - p["q0"] < h:
+                out = cv2.addWeighted(out, 0.5 + 0.5 * (i - p["q0"]) / h, enquadrar(img, cam(ps[j - 1])), 0.5 - 0.5 * (i - p["q0"]) / h, 0)
+            elif h and j + 1 < len(ps) and ps[j + 1]["entrada"] == "dissolve" and p["q1"] - i <= h:
+                u = 0.5 - 0.5 * (p["q1"] - i) / h
+                out = cv2.addWeighted(out, 1 - u, enquadrar(img, cam(ps[j + 1])), u, 0)
+            yield out
+
+    for _ in range(round(ab * fps)):
+        yield preto
+    # fusão centrada na emenda, com sobra dos dois lados: nenhum segundo das cenas se perde e o som funde junto
+    guardados = []
+    for k, (a, b) in enumerate(partes):
+        n, ult = round((b - a) * fps), k + 1 == len(partes)
+        entrada = next(p for p in linha if p["cena"] == k)["entrada"]
+        novos, sobra = [], 2 * m if not ult else 0
+        for r, img in enumerate(cena(k)):
+            r2 = r - (m if k else 0)
+            if k and r < 2 * m:
+                u = (r + 0.5) / (2 * m)
+                if entrada == "preto":        # apaga a cena anterior e só depois acende a nova
+                    img = cv2.convertScaleAbs(guardados[r], alpha=suave(1 - 2 * u)) if u < 0.5 else cv2.convertScaleAbs(img, alpha=suave(2 * u - 1))
+                else:
+                    img = cv2.addWeighted(guardados[r], 1 - suave(u), img, suave(u), 0)
+            elif not k and r < 1.5 * fps:
+                img = cv2.convertScaleAbs(img, alpha=suave(r / (1.5 * fps)))
+            if ult and n - r2 <= 1.8 * fps:
+                img = cv2.convertScaleAbs(img, alpha=suave((n - r2) / (1.8 * fps)))
+            if not ult and r2 >= n - m:
+                novos.append(img)
+            else:
+                yield img
+        guardados = novos
+    for _ in range(round(enc * fps)):
+        yield preto
 
 
 def folha_de_planos(video, planos, destino, filme):
@@ -338,12 +454,15 @@ def folha_de_planos(video, planos, destino, filme):
     import cv2
     iw, ih = camera.dimensoes(video)
     lw, la, thumbs = 384, 161, []
-    for i, p in enumerate(planos):
-        img = next(camera.quadros(video, (p["a"] + p["b"]) / 2, 1, 30, iw, ih))
+    la = int(lw * A / L)
+    marcas = [(i, p, t) for i, p in enumerate(planos) for t in
+              (((p["a"] + p["b"]) / 2,) if filme.get("recorte") else np.linspace(p["a"] + 0.1, p["b"] - 0.1, 5))]
+    for i, p, t in marcas:
+        img = next(camera.quadros(video, t, 1, 30, iw, ih))
         cx, cy, larg = p["cam0"]
         e = lw / larg
         q = cv2.warpAffine(img, np.float32([[e, 0, lw / 2 - cx * e], [0, e, la / 2 - cy * e]]), (lw, la), flags=cv2.INTER_AREA)
-        cv2.putText(q, f"{i + 1} {hms(p['a'])} {p['tipo']} {p['b'] - p['a']:.0f}s {p['entrada']}", (6, 16), 0, 0.42, (0, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(q, f"{i + 1} {hms(t)} {p['tipo']} {p['b'] - p['a']:.0f}s {p['entrada']}", (6, 16), 0, 0.42, (0, 255, 255), 1, cv2.LINE_AA)
         thumbs.append(q)
     while len(thumbs) % 5:
         thumbs.append(np.zeros((la, lw, 3), np.uint8))
