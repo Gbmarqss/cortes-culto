@@ -28,11 +28,15 @@ python -m cortes baixar <id_drive> nome.mp4
 python -m cortes preparar entrada/nome.mp4
 python -m cortes finalizar entrada/nome.mp4            # usa saida/nome/revisao.json
 python -m cortes finalizar entrada/nome.mp4 --so-cortes
+python -m cortes finalizar entrada/nome.mp4 --modo completo  # recria a imagem (lento)
 python -m cortes auto entrada/nome.mp4                 # tudo automático, sem revisão
 ```
 
 ## Ajustes (`config.yaml`)
 - Formato dos verticais: `pessoa` (segue o pregador), `blur` (vídeo inteiro com fundo desfocado) ou `crop` (centro fixo)
 - Legenda: tamanho, cor, altura, liga/desliga
+- Vídeo do YouTube (`edicao.modo_youtube`): `rapido` copia a imagem sem recriar e trata só o áudio (padrão, poucos minutos); `completo` corta pausas e aplica os filtros de imagem
 - Quanto de pausa é cortado (`pausa_max` nos verticais, `pausa_max_youtube` no vídeo do YouTube)
+- Áudio (`edicao.audio`): passa-alta, redução de ruído, EQ de voz, de-esser, compressor e normalização em 2 passadas — tudo liga/desliga
+- Imagem (`edicao.video`): redução de ruído, nitidez leve e LUT opcional; `edicao.preset` troca velocidade por qualidade
 - Modelo do Whisper: `small` → `medium` dá mais precisão e leva o dobro do tempo

@@ -11,28 +11,47 @@ transcricao:
 
 edicao:
   gerar_editada: true         # gera a pregação inteira sem os silêncios
-  pausa_max: 1.0              # verticais: silêncio maior que isso (s) é cortado
-  pausa_max_youtube: 2.0      # YouTube: só corta pausa longa (fica natural)
+  modo_youtube: "rapido"      # rapido = copia a imagem e trata só o áudio (minutos; não corta pausas nem aplica edicao.video)
+                              # completo = recria tudo (corta pausas, filtros de imagem, fade; ~45 min por hora de pregação)
+  pausa_max: 2.8              # cortes: pausa até isso (s) fica INTEIRA (respiração/ênfase); só acima disso encurta
+  pausa_resto: 1.6            # quanto sobra da pausa que foi encurtada (s)
+  respiro_final: 0.5          # imagem e som depois da última palavra do corte (s)
+  pausa_max_youtube: 3.0      # YouTube: só corta pausa longa (fica natural)
   fade: 0.6                   # fade de entrada/saída no vídeo do YouTube (s)
+  crf_cortes: 19              # qualidade dos cortes
   crf_youtube: 20             # qualidade do YouTube (menor = melhor/maior)
   folga: 0.25                 # respiro mantido antes/depois da fala (s)
   fps: 30
   loudness: -14               # LUFS (padrão de rede social)
+  preset: "slow"              # x264: veryfast (rápido) | medium | slow (melhor qualidade no mesmo tamanho, ~3x mais lento)
+  audio_bitrate: "192k"
+  audio:                      # tratamento da voz antes da normalização (0/false = desliga)
+    passa_alta: 80            # Hz: corta ronco de palco, vento, ar-condicionado
+    reducao_ruido: 10         # dB (afftdn): chiado de fundo. 6 = leve, 15 = forte (pode deixar a voz "metálica")
+    eq_grave: -2              # dB em 250 Hz: tira o embolado da sala
+    eq_presenca: 2            # dB em 3 kHz: clareza da voz
+    deesser: true             # suaviza o "s" chiado
+    compressor: true          # 3:1 a -20 dB: volume mais estável entre fala baixa e grito
+    loudnorm_2passos: true    # mede antes e normaliza linear (volume sem "bombear")
+  video:                      # melhoria da imagem (0/"" = desliga)
+    lut: ""                   # ex.: "lut/pib_v3_suave.cube" SÓ em vídeo gravado antes da LUT entrar no OBS (senão aplica 2x)
+    reducao_ruido: 1.5        # hqdn3d: ruído e blocos de compressão (vídeo baixado do YouTube: 2-3)
+    nitidez: 0.5              # unsharp só no brilho. 0.3 leve, 0.8 forte (realça blocos se exagerar)
 
 cortes:
   quantidade: 5
   duracao_min: 25             # segundos
   duracao_max: 60
   separacao_min: 30           # distância mínima entre cortes (s)
-  formato: "pessoa"           # pessoa = segue o pregador em tela cheia | blur = vídeo inteiro + fundo desfocado | crop = centro fixo
+  formatos: ["vertical"]      # vertical (1080x1920) e/ou horizontal (1920x1080)
+  plano_min: 8.0              # tempo mínimo (s) antes de mudar o enquadramento numa frase nova
+  punch_in: 1.14              # quanto fecha na mudança de enquadramento (1.0 = nunca muda)
+  aproximacao: 0.004          # aproximação lenta por segundo dentro do plano (0 = parado)
+  zoom_max: 1.6               # teto do zoom (vídeo 1080p perde nitidez acima disso)
+  faixa: true                 # nome do pregador + referência no começo do corte
   # Áreas em fração do quadro [x0, y0, x1, y1] (0,0 = canto sup. esquerdo; 1,1 = inf. direito).
   # Se o layout da live for sempre igual, preencha aqui; senão o Claude define por vídeo na revisão.
   ignorar: []                 # ex: [[0.0, 0.0, 0.30, 0.35]] = projeção no canto sup. esquerdo
-  libras: null                # ex: [0.72, 0.40, 1.0, 1.0] = área do intérprete (o detector não segue ninguém ali)
-  motion: false               # true = gera também versão limpa + JSON pros templates Remotion (pasta motion/)
-  libras_quadrinho: false     # true = também mostra o intérprete num quadrinho no vertical (padrão: não, cortes já têm legenda)
-  crop_x: 0.5                 # no modo crop: 0 = esquerda, 0.5 = centro, 1 = direita
-  marca: ""                   # texto fixo no topo (vazio = nada no topo)
   pesos:                      # peso de cada critério na nota do corte
     palavras: 0.35
     energia: 0.25
@@ -81,16 +100,12 @@ cortes:
     - "talvez voce"
     - "olha so"
 
-legenda:                      # só nos verticais (o YouTube recebe .srt separado)
+legenda:                      # só nos cortes (o YouTube recebe .srt separado)
   ativa: true
-  fonte: "DejaVu Sans"
-  tamanho: 58                 # discreta (antes 84)
-  contorno: 3
-  altura: 360                 # distância da borda de baixo (px de 1920)
-  palavras_por_bloco: 4
-  maiusculas: false
+  tamanho: 68                 # vertical, px de 1920
+  altura: 470                 # distância da borda de baixo (fica acima dos botões do Reels/Shorts)
   cor: "FFFFFF"               # RRGGBB
-  destaque: "FFE066"          # palavra falada no momento (amarelo suave)
+  destaque: "FFE066"          # expressões de "destaques" (serifada itálica)
   hashtags: "#pregacao #fe #jesus #igreja #palavradedeus"
 
 # Descrição do vídeo completo no YouTube: resumo + texto base + pregador + capítulos + rodapé + hashtags.

@@ -1,0 +1,352 @@
+"""Cantata / musical com linguagem de filme, a partir de UMA câmera aberta.
+
+O diretor (Claude, na revisão) divide a peça em cenas; o script decupa cada cena em planos:
+aberto -> médio -> fechado, trocando no fim da frase musical (ou na pausa da fala), nunca "a cada X segundos".
+O som é a linha-mestra: dentro da cena ele nunca é cortado, então não há como perder sincronismo.
+
+Uso:  python -m cortes cantata entrada/<video>.mp4     (lê saida/<video>/filme.json)
+{
+ "titulo": "O Presente", "subtitulo": "Cantata de Natal", "creditos": ["PIB Madureira", "2026"],
+ "area": [0.0, 0.0, 0.9, 0.83],            # parte útil da imagem: deixa de fora QR, letra gravada etc.
+ "ignorar": [[0.0, 0.3, 0.14, 1.0]],       # quem a câmera não deve seguir (intérprete, plateia)
+ "cenas": [{"inicio": "h:mm:ss", "fim": "h:mm:ss", "tipo": "fala|musica", "ritmo": "lento|medio|vivo",
+            "titulo": "opcional", "entrada": "preto|dissolve|corte", "foco": "grupo|pessoa"}]
+}"""
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from . import camera, legenda
+from .util import duracao, hms, ler_json, run
+
+L, A = 1920, 804                       # 2.39:1
+RITMO = {"lento": (8, 15), "medio": (5.5, 10), "vivo": (3.5, 7)}      # duração mínima/máxima do plano (s)
+ZOOM = {"aberto": 1.0, "medio": 1.45, "fechado": 1.95}                # teto pensado pra fonte 1080p
+
+
+def _tempo(t):
+    if isinstance(t, (int, float)):
+        return float(t)
+    s = 0.0
+    for p in str(t).split(":"):
+        s = s * 60 + float(p)
+    return s
+
+
+def _som(video, a, b, sr=22050):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video), "-vn",
+                          "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32), sr
+
+
+def pontos_musicais(y, sr):
+    """Bons lugares pra cortar: tempo forte perto de onde a música muda (harmonia/timbre). [(t, nota 0..1)]"""
+    import librosa
+    hop = 512
+    on = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)
+    _, bt = librosa.beat.beat_track(onset_envelope=on, sr=sr, hop_length=hop)
+    if len(bt) < 8:
+        return pontos_de_pausa(y, sr)
+    cr = librosa.util.sync(librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop), bt)
+    mf = librosa.util.sync(librosa.feature.mfcc(y=y, sr=sr, hop_length=hop, n_mfcc=13), bt)
+    mf = (mf - mf.mean(1, keepdims=True)) / (mf.std(1, keepdims=True) + 1e-6)
+    t = librosa.frames_to_time(bt, sr=sr, hop_length=hop)
+    # fase do compasso (4 tempos): a que concentra os ataques mais fortes
+    forca = np.array([on[max(0, b - 1): b + 2].max() for b in bt])
+    fase = int(np.argmax([forca[f::4].mean() for f in range(4)]))
+    nov = np.zeros(len(t))
+    for i in range(4, len(t) - 4):        # contraste entre os 4 tempos antes e os 4 depois
+        a, b = cr[:, i - 4:i].mean(1), cr[:, i:i + 4].mean(1)
+        nov[i] = 1 - a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9) \
+            + 0.08 * np.linalg.norm(mf[:, i - 4:i].mean(1) - mf[:, i:i + 4].mean(1))
+    nov = nov / (np.percentile(nov, 95) + 1e-9)
+    out = []
+    for i in range(len(t)):
+        if (i - fase) % 4 == 0:
+            frase = 0.35 if ((i - fase) // 4) % 4 == 0 else 0.15 if ((i - fase) // 4) % 2 == 0 else 0
+            out.append((float(t[i]), float(min(nov[i], 1.2) * 0.65 + frase)))
+    return out
+
+
+def pontos_de_pausa(y, sr):
+    """Fala: corta quando alguém para de falar (fim da pausa), pesando pausas mais longas."""
+    h = int(0.05 * sr)
+    n = len(y) // h
+    if n < 20:
+        return []
+    db = 20 * np.log10(np.sqrt((y[: n * h].reshape(n, h) ** 2).mean(1)) + 1e-6)
+    baixo = db < (np.percentile(db, 20) + np.percentile(db, 75)) / 2 - 2
+    out, i = [], 0
+    while i < n:
+        if baixo[i]:
+            j = i
+            while j < n and baixo[j]:
+                j += 1
+            if j - i >= 6:                # >= 0,3 s
+                out.append((max(i, j - 3) * 0.05, min((j - i) * 0.05 / 1.2, 1.0)))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def decupar(pontos, dur, ritmo):
+    """Escolhe os cortes: melhor soma de notas respeitando duração mínima e máxima (programação dinâmica)."""
+    pmin, pmax = RITMO[ritmo]
+    if dur < pmin * 2:
+        return [0.0, dur]
+    ts = [0.0] + [t for t, _ in pontos if pmin <= t <= dur - pmin] + [dur]
+    nota = dict(pontos)
+    ideal = (pmin + pmax) / 2
+    best, de = [0.0] + [-1e9] * (len(ts) - 1), [0] * len(ts)
+    for j in range(1, len(ts)):
+        for i in range(j):
+            d = ts[j] - ts[i]
+            if d < pmin - 0.05:
+                break
+            v = best[i] + nota.get(ts[j], 0.5) - 0.25 * abs(d - ideal) / ideal - (3 * (d - pmax) / pmax if d > pmax else 0)
+            if v > best[j]:
+                best[j], de[j] = v, i
+    out, j = [], len(ts) - 1
+    while j > 0:
+        out.append(ts[j])
+        j = de[j]
+    return [0.0] + out[::-1]
+
+
+def _gente(video, a, b, det, ignorar, area):
+    """Pessoas vistas ao longo do plano (5 amostras) + brilho médio."""
+    iw, ih = camera.dimensoes(video)
+    alt = int(round(camera.LARG * ih / iw / 2) * 2)
+    out, luz = [], []
+    for k in range(5):
+        t = a + (b - a) * (k + 0.5) / 5
+        img = next(camera.quadros(video, t, 1, 30, camera.LARG, alt))
+        luz.append(float(img[: int(alt * 0.8), : int(camera.LARG * 0.88)].mean()))
+        clara = det.cv2.convertScaleAbs(img, alpha=1.6, beta=15) if luz[-1] < 60 else img
+        out.append([p for p in det.achar(clara, ignorar, corpo=True)
+                    if area[0] <= p[0] <= area[2] and area[1] <= p[1] <= area[3]])
+    return out, float(np.mean(luz))
+
+
+def _alvo(amostras, tipo, foco, ant_x):
+    """Centro (x, y) do plano: grupo = mediana de todos; pessoa = quem está em mais amostras e maior."""
+    todos = [p for am in amostras for p in am]
+    if len(todos) < 2:
+        return None
+    if foco == "grupo" and tipo != "fechado":
+        return float(np.median([p[0] for p in todos])), float(np.percentile([p[1] for p in todos], 15)), None
+    grupos = []                            # junta detecções da mesma pessoa pela posição
+    for p in todos:
+        for g in grupos:
+            if abs(np.mean([q[0] for q in g]) - p[0]) < 0.05:
+                g.append(p)
+                break
+        else:
+            grupos.append([p])
+    g = max(grupos, key=lambda g: len(g) * np.mean([q[2] for q in g]) *
+            (0.7 if ant_x is not None and abs(np.mean([q[0] for q in g]) - ant_x) < 0.05 else 1))
+    if len(g) < 2:
+        return None
+    m = np.median(np.array(g, float), axis=0)
+    return float(m[0]), float(m[1]), float(m[2])
+
+
+def planejar(video, filme, fps):
+    """Lista de planos: {a, b, cam0:(cx,cy,larg), cam1, entrada, dur_trans, cena}."""
+    iw, ih = camera.dimensoes(video)
+    area = filme.get("area", [0, 0, 1, 1])
+    det, planos = camera.Pessoas(), []
+    area_geral = area
+    seq = {"musica": ["aberto", "medio", "fechado", "medio"], "fala": ["aberto", "medio", "fechado", "medio", "fechado"]}
+    for ic, c in enumerate(filme["cenas"]):
+        a, b = round(_tempo(c["inicio"]) * fps) / fps, round(_tempo(c["fim"]) * fps) / fps
+        tipo, ritmo = c.get("tipo", "musica"), c.get("ritmo", "medio")
+        y, sr = _som(video, a, b)
+        cortes = decupar(pontos_musicais(y, sr) if tipo == "musica" else pontos_de_pausa(y, sr), b - a, ritmo)
+        area = c.get("area", area_geral)
+        larg_max = min((area[2] - area[0]) * iw, (area[3] - area[1]) * ih * L / A)
+        ant_x, ant_tipo = None, None
+        for k, (t0, t1) in enumerate(zip(cortes, cortes[1:])):
+            p0, p1 = a + round(t0 * fps) / fps, a + round(t1 * fps) / fps
+            am, luz = _gente(video, p0, p1, det, filme.get("ignorar"), area)
+            quer = seq[tipo][k % len(seq[tipo])]
+            if k == len(cortes) - 2 and k > 1:
+                quer = "aberto"            # fecha a cena voltando ao geral
+            elif k == len(cortes) - 3 and k > 0 and quer == "aberto":
+                quer = "medio"             # o penúltimo não repete o geral do fim
+            alvo = _alvo(am, quer, c.get("foco", "grupo" if tipo == "musica" else "pessoa"), ant_x) if quer != "aberto" else None
+            if quer != "aberto" and (alvo is None or luz < 9):
+                quer = "aberto" if ant_tipo != "aberto" else "medio"     # sem gente visível: não inventa close
+            z = ZOOM[quer]
+            if alvo:
+                larg = max(larg_max / z, 0.50 * iw)
+                cx, cy = alvo[0] * iw, alvo[1] * ih + 0.24 * larg * A / L     # rosto a ~1/4 do topo: sobra ar na cabeça
+                ant_x = alvo[0]
+            else:
+                cx, cy = (area[0] + area[2]) / 2 * iw, c.get("altura_geral", filme.get("altura_geral", 0.52)) * ih
+                ant_x = None
+            larg = max(larg_max / z, 0.50 * iw)          # mais que 2x de ampliação o 1080p amolece
+            # deriva lenta: aproxima na maioria, afasta no fim da cena; nunca parado, nunca perceptível demais
+            d = 1 - min(0.006 * (p1 - p0), 0.07)
+            l0, l1 = (larg, larg * d) if not (k == len(cortes) - 2 and k > 1) else (larg * d, larg)
+            lim = lambda w, cx=cx, cy=cy: camera.limitar(cx, cy, w, L, A, iw, ih, area)
+            ent = c.get("entrada", "preto" if ic == 0 or tipo != filme["cenas"][ic - 1].get("tipo", "musica") else "dissolve") \
+                if k == 0 else ("dissolve" if tipo == "musica" and ritmo == "lento" else "corte")
+            planos.append({"a": p0, "b": p1, "cam0": lim(l0), "cam1": lim(l1), "entrada": ent, "tipo": quer, "cena": ic,
+                           "nova_cena": k == 0, "trans": 1.0 if k == 0 else 0.8, "luz": luz})
+            ant_tipo = quer
+        print(f"== Cena {ic + 1} ({tipo}, {ritmo}) {hms(a)}–{hms(b)}: {len(cortes) - 1} planos "
+              f"[{' '.join(p['tipo'][0].upper() + str(round(p['b'] - p['a'])) for p in planos if p['cena'] == ic)}]", flush=True)
+    return planos
+
+
+def cor(filme):
+    """Tratamento: azul de LED domado, contraste em S suave, sombras frias/altas quentes, brilho difuso e grão fino."""
+    c = filme.get("cor", {})
+    f = [f"huesaturation=saturation=-{c.get('doma_azul', 0.30)}:intensity={c.get('luz_azul', 0.05)}:colors=b+c",
+         f"eq=contrast=1.0:saturation={c.get('saturacao', 0.92)}:gamma={c.get('gama', 1.06)}",
+         "curves=master='0/0.015 0.22/0.19 0.5/0.52 0.8/0.84 1/0.97'",
+         "colorbalance=rs=-0.02:bs=0.03:rm=0.02:bm=-0.02:rh=0.03:bh=-0.04"]
+    return ",".join(f)
+
+
+def lut(filme, destino):
+    """Junta toda a correção de cor numa LUT 3D só (várias vezes mais rápido que a corrente de filtros)."""
+    n = 6                                  # haldclut nível 6 -> cubo de 36
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"haldclutsrc={n}", "-frames:v", "1", "-vf",
+                          f"format=gbrp10,{cor(filme)},format=rgb48le", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    v = np.frombuffer(raw, np.uint16).reshape(-1, 3) / 65535
+    Path(destino).write_text(f"LUT_3D_SIZE {n * n}\n" + "\n".join(f"{a:.5f} {b:.5f} {c:.5f}" for a, b, c in v) + "\n")
+    return f"lut3d=file='{camera._esc(destino)}'"
+
+
+def filtro_final(filme):
+    b = filme.get("cor", {}).get("brilho_difuso", 0.16)
+    return (f"split[x][y];[y]scale=iw/4:-2,gblur=sigma=9,scale={L}:{A}[z];"
+            f"[x][z]blend=all_mode=screen:c0_opacity={b}:c1_opacity=0:c2_opacity=0,vignette=angle=PI/7")
+
+
+def _titulos(filme, planos, inicio_cena, caminho):
+    """Cartela de abertura, nome das cenas e créditos: serifa, sem efeito chamativo."""
+    ev, t = [], legenda._t
+    def linha(txt, a, b, y, tam, serif=True, esp=0, ent=700, sai=700):
+        ev.append(f"Dialogue: 3,{t(a)},{t(b)},Base,,0,0,0,,{{\\an5\\pos({L // 2},{y})\\fn{'Culto Serif' if serif else 'Culto Sans'}"
+                  f"\\fs{tam}\\fsp{esp}\\t(\\fsp{esp + 2})\\bord0\\shad0\\blur0.5\\fad({ent},{sai})}}{legenda._esc(txt)}")
+    ab = filme.get("abertura", 5.0)
+    if filme.get("titulo") and ab:
+        linha(filme["titulo"], 0.6, ab, int(A * 0.46), 128, ent=1200, sai=900)
+        if filme.get("subtitulo"):
+            linha(filme["subtitulo"].upper(), 1.4, ab, int(A * 0.63), 30, serif=False, esp=9, ent=1000, sai=900)
+    for i, c in enumerate(filme["cenas"]):
+        if c.get("titulo"):
+            t0 = inicio_cena[i] + 1.5
+            ev.append(f"Dialogue: 3,{t(t0)},{t(t0 + 4)},Base,,0,0,0,,{{\\an1\\move(90,{A - 62},90,{A - 72},0,900)\\fnCulto Serif\\fs50"
+                      f"\\bord0\\shad1\\blur0.4\\fad(800,700)}}{legenda._esc(c['titulo'])}")
+    fim = filme["_total"]
+    cred = filme.get("creditos") or []
+    dur = filme.get("encerramento", 5.0) if cred else 0
+    for i, x in enumerate(cred):
+        linha(x, fim - dur + 0.6 + 0.3 * i, fim - 0.1, int(A * 0.5 + (i - (len(cred) - 1) / 2) * 74), 54 if i == 0 else 34, i == 0, 0 if i == 0 else 3)
+    Path(caminho).write_text(legenda.cabecalho(L, A, 50, "F4EFE6", 60) + "\n".join(ev) + "\n", encoding="utf-8")
+
+
+def montar(video, pasta, cfg, previa=False):
+    filme = ler_json(pasta / "filme.json")
+    video, ed = str(Path(video).resolve()), dict(cfg["edicao"])
+    fps, D = ed["fps"], duracao(video)
+    (pasta / ".tmp").mkdir(parents=True, exist_ok=True)
+    planos = planejar(video, filme, fps)
+    if previa:
+        return folha_de_planos(video, planos, pasta / "decupagem.jpg", filme)
+
+    # linha do tempo: cartela (preto) + cenas (som contínuo dentro de cada uma) + créditos
+    ab = filme.get("abertura", 5.0) if filme.get("titulo") else 0
+    enc = filme.get("encerramento", 5.0) if filme.get("creditos") else 0
+    partes, inicio_cena, linha, q = [], {}, [], 0
+    for i, c in enumerate(filme["cenas"]):
+        ps = [p for p in planos if p["cena"] == i]
+        inicio_cena[i] = ab + q / fps
+        partes.append((ps[0]["a"], ps[-1]["b"]))
+        for p in ps:
+            p["q0"] = q
+            q += round((p["b"] - p["a"]) * fps)
+            p["q1"] = q
+            linha.append(p)
+    filme["_total"] = ab + q / fps + enc
+    qual = np.zeros(q, int)
+    for i, p in enumerate(linha):
+        qual[p["q0"]:p["q1"]] = i
+
+    def cam_de(p, i):
+        u = min(max((i - p["q0"]) / max(1, p["q1"] - p["q0"]), -0.2), 1.2)
+        return tuple(a + (b - a) * u for a, b in zip(p["cam0"], p["cam1"]))
+
+    def cams(i):
+        k = qual[i]
+        p, prox = linha[k], linha[k + 1] if k + 1 < len(linha) else None
+        ant = linha[k - 1] if k else None
+        g, out = 1.0, []
+        n = int(p["trans"] * fps)
+        if p["entrada"] == "preto" and i - p["q0"] < n:
+            g = 0.5 - 0.5 * np.cos(np.pi * (i - p["q0"]) / n)
+        if (prox is None or prox["entrada"] == "preto") and p["q1"] - i <= int(1.2 * fps):
+            g *= 0.5 - 0.5 * np.cos(np.pi * (p["q1"] - i) / int(1.2 * fps))
+        # dissolve dentro da cena: os dois enquadramentos do MESMO instante, centrado no ponto do corte
+        m = n // 2
+        if p["entrada"] == "dissolve" and not p["nova_cena"] and i - p["q0"] < m:
+            u = 0.5 + 0.5 * (i - p["q0"]) / m
+            u = u * u * (3 - 2 * u)
+            return [(*cam_de(ant, i), g * (1 - u)), (*cam_de(p, i), g * u)]
+        if prox and prox["entrada"] == "dissolve" and not prox["nova_cena"]:
+            m2 = int(prox["trans"] * fps) // 2
+            if p["q1"] - i <= m2:
+                u = 0.5 - 0.5 * (p["q1"] - i) / m2
+                u = u * u * (3 - 2 * u)
+                return [(*cam_de(p, i), g * (1 - u)), (*cam_de(prox, i), g * u)]
+        if p["nova_cena"] and p["entrada"] == "dissolve" and i - p["q0"] < n // 2 and ant:
+            g = 0.35 + 0.65 * (i - p["q0"]) / (n // 2)       # mudança de cena rápida: mergulho curto
+        return [(*cam_de(p, i), g)]
+
+    miolo = pasta / ".tmp" / "miolo.mp4"
+    camera.renderizar(video, partes, cams, miolo, L, A, ed, final=filtro_final(filme), voz=False, crf=13,
+                      cru=lut(filme, pasta / ".tmp" / "cor.cube"),
+                      filtro="hqdn3d=2:1.5:5:4", alvo=filme.get("volume", -16), lra=18, cauda=1.2,
+                      preset="veryfast")
+    ass = pasta / ".tmp" / "titulos.ass"
+    _titulos(filme, linha, inicio_cena, ass)
+    saida = pasta / f"{pasta.name}_filme.mp4"
+    T = q / fps
+    # emenda entre cenas: 0,25 s de descida/subida no som pra não haver tranco
+    vol = "".join(f",volume='if(between(t,{t0 - 0.3:.2f},{t0 + 0.3:.2f}),abs(t-{t0:.2f})/0.3,1)':eval=frame"
+                  for t0 in [inicio_cena[i] - ab for i in range(1, len(partes))])
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(miolo), "-filter_complex",
+         f"[0:v]noise=c0s={filme.get('cor', {}).get('grao', 5)}:c0f=t+u,tpad=start_duration={ab}:stop_duration={enc}:color=black,"
+         f"subtitles=filename='{camera._esc(ass)}':fontsdir='{camera._esc(camera.FONTES)}',format=yuv420p[v];"
+         f"[0:a]afade=in:d=1.0{vol},adelay={int(ab * 1000)}:all=1,apad=pad_dur={enc}[a]",
+         "-map", "[v]", "-map", "[a]", "-t", f"{ab + T + enc:.3f}", "-c:v", "libx264", "-preset", filme.get("preset", "medium"),
+         "-crf", str(filme.get("crf", 18)), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+         "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(saida)])
+    miolo.unlink()
+    print(f"== Pronto: {saida} ({hms(ab + T + enc)}, {len(linha)} planos)", flush=True)
+    return saida
+
+
+def folha_de_planos(video, planos, destino, filme):
+    """Decupagem: um quadro por plano, pra revisar a direção antes de renderizar tudo."""
+    import cv2
+    iw, ih = camera.dimensoes(video)
+    lw, la, thumbs = 384, 161, []
+    for i, p in enumerate(planos):
+        img = next(camera.quadros(video, (p["a"] + p["b"]) / 2, 1, 30, iw, ih))
+        cx, cy, larg = p["cam0"]
+        e = lw / larg
+        q = cv2.warpAffine(img, np.float32([[e, 0, lw / 2 - cx * e], [0, e, la / 2 - cy * e]]), (lw, la), flags=cv2.INTER_AREA)
+        cv2.putText(q, f"{i + 1} {hms(p['a'])} {p['tipo']} {p['b'] - p['a']:.0f}s {p['entrada']}", (6, 16), 0, 0.42, (0, 255, 255), 1, cv2.LINE_AA)
+        thumbs.append(q)
+    while len(thumbs) % 5:
+        thumbs.append(np.zeros((la, lw, 3), np.uint8))
+    cv2.imwrite(str(destino), np.vstack([np.hstack(thumbs[i:i + 5]) for i in range(0, len(thumbs), 5)]))
+    print(f"== Decupagem ({len(planos)} planos): {destino}", flush=True)
+    return destino

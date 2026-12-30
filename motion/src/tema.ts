@@ -15,18 +15,3 @@ export const tema = {
 };
 
 export type Palavra = { w: string; s: number; e: number };
-
-// Agrupa palavras em blocos curtos (como a legenda do script), quebrando em pontuação ou pausa.
-export function blocos(palavras: Palavra[], max = 4): Palavra[][] {
-  const out: Palavra[][] = [];
-  let atual: Palavra[] = [];
-  palavras.forEach((w, i) => {
-    atual.push(w);
-    const prox = palavras[i + 1];
-    if (!prox || atual.length >= max || /[.!?,]$/.test(w.w) || prox.s - w.e > 0.5) {
-      out.push(atual);
-      atual = [];
-    }
-  });
-  return out;
-}

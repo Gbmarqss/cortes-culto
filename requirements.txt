@@ -3,3 +3,4 @@ numpy
 pyyaml
 opencv-python-headless>=4.9,<5   # 5.x removeu o detector de corpo (HOG)
 yt-dlp
+librosa                          # cantata: batida e frase musical

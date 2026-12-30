@@ -6,6 +6,7 @@ Uso:
   python -m cortes auto entrada/video.mp4             # tudo sem revisão (100% script)
   python -m cortes motion entrada/video.mp4           # renderiza os templates de motion (pasta motion/)
   python -m cortes produzir entrada/video.mp4         # (opcional) edição produzida no FilmCraft: trechos + transições
+  python -m cortes cantata entrada/video.mp4 [--previa]   # cantata/musical como filme (lê saida/<video>/filme.json)
 """
 import argparse
 import subprocess
@@ -58,7 +59,7 @@ def motion(pasta):
     origem = pasta / "cortes" / "motion"
     jsons = sorted(origem.glob("*.json"))
     if not jsons:
-        raise SystemExit(f"Nada em {origem}: rode 'finalizar' com \"motion\": true (ou \"cards\") no revisao.json.")
+        raise SystemExit(f"Nada em {origem}: rode 'finalizar' com \"cards\" no revisao.json.")
     dir_motion = RAIZ / "motion"
     if not (dir_motion / "node_modules").exists():
         subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=dir_motion, check=True)
@@ -81,11 +82,14 @@ def motion(pasta):
 
 def main():
     ap = argparse.ArgumentParser(prog="cortes")
-    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto", "motion", "produzir"])
+    ap.add_argument("etapa", choices=["baixar", "preparar", "finalizar", "auto", "motion", "produzir", "cantata"])
     ap.add_argument("alvo", help="vídeo (ou id do Drive em 'baixar')")
     ap.add_argument("nome", nargs="?", help="nome do arquivo em 'baixar'")
     ap.add_argument("--revisao")
     ap.add_argument("--so-cortes", action="store_true", help="refaz só os verticais")
+    ap.add_argument("--modo", choices=["rapido", "completo"],
+                    help="vídeo do YouTube: rapido = copia a imagem | completo = recria (corta pausas, filtros)")
+    ap.add_argument("--previa", action="store_true", help="cantata: só a folha de planos (rápido)")
     ap.add_argument("--saida", default=str(RAIZ / "saida"))
     ap.add_argument("--config", default=str(RAIZ / "config.yaml"))
     a = ap.parse_args()
@@ -95,9 +99,14 @@ def main():
 
     from . import pipeline
     cfg = carregar_config(a.config)
+    if a.modo:
+        cfg["edicao"]["modo_youtube"] = a.modo
     pasta = Path(a.saida) / Path(a.alvo).stem
     if a.etapa == "preparar":
         pipeline.preparar(a.alvo, pasta, cfg)
+    elif a.etapa == "cantata":
+        from . import cinema
+        cinema.montar(a.alvo, pasta, cfg, a.previa)
     elif a.etapa == "motion":
         motion(pasta)
     elif a.etapa == "produzir":

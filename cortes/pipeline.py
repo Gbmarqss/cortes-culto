@@ -11,7 +11,7 @@ import csv
 import re
 from pathlib import Path
 
-from . import editar, enquadrar, selecionar, transcrever, vertical
+from . import camera, editar, legenda, selecionar, transcrever
 from .util import duracao, hms, ler_json, normalizar, salvar_json, slug
 
 
@@ -166,23 +166,35 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     transcrever.srt(pal_preg, pasta / "transcricao_revisada.srt")
     transcrever.texto_corrido(pal_preg, pasta / "transcricao.txt")
 
-    # capítulos do YouTube: tempo do original -> tempo no vídeo editado (vale também com --so-cortes)
-    capitulos = []
+    # tempo do original -> tempo no vídeo do YouTube (depende do modo; usado na legenda e nos capítulos)
+    modo = ed.get("modo_youtube", "completo")
+    if modo not in ("rapido", "completo"):
+        raise ValueError(f"edicao.modo_youtube inválido: {modo!r} (use rapido ou completo)")
+    mapa_y = None
     if segs_yt:
-        ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
-        mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
-        for cap in (rev.get("editada") or {}).get("capitulos", []):
-            capitulos.append((mapa_y(max(_tempo(cap["inicio"]), ini_p)) or 0.0, cap["titulo"]))
+        if modo == "rapido":
+            a, b = max(ini_p, segs_yt[0][0]), min(fim_p, segs_yt[-1][1])
+            k = editar.keyframe_antes(video, a)
+            mapa_y = editar.Mapa([[0.0, b - k]], deslocamento=k)
+        else:
+            ini_y, sub_y = editar.recortar(segs_yt, ini_p, fim_p, ed["fps"])
+            mapa_y = editar.Mapa(sub_y, deslocamento=ini_y)
+    capitulos = [(mapa_y(max(_tempo(cap["inicio"]), ini_p)) or 0.0, cap["titulo"])
+                 for cap in (rev.get("editada") or {}).get("capitulos", [])] if mapa_y else []
 
     if youtube and ed.get("gerar_editada", True) and segs_yt:
         out = pasta / "pregacao_youtube.mp4"
-        T = mapa_y.total
-        print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
-        f = ed.get("fade", 0.6)
-        editar.renderizar(video, sub_y, str(out), ed,
-                          f"[v0]fade=in:st=0:d={f},fade=out:st={max(T - f, 0):.2f}:d={f},format=yuv420p[v]",
-                          ss=ini_y, t=sub_y[-1][1] + 0.1, crf=ed.get("crf_youtube", 20),
-                          audio_extra=f"afade=in:st=0:d={f},afade=out:st={max(T - f, 0):.2f}:d={f}")
+        if modo == "rapido":
+            print(f"== Vídeo do YouTube, modo rápido ({hms(b - a)}): copia a imagem, trata o áudio…", flush=True)
+            editar.renderizar_rapido(video, a, b, str(out), ed)
+        else:
+            T = mapa_y.total
+            print(f"== Renderizando vídeo do YouTube ({hms(T)})…", flush=True)
+            f = ed.get("fade", 0.6)
+            editar.renderizar(video, sub_y, str(out), ed,
+                              f"[v0]fade=in:st=0:d={f},fade=out:st={max(T - f, 0):.2f}:d={f},format=yuv420p[v]",
+                              ss=ini_y, t=sub_y[-1][1] + 0.1, crf=ed.get("crf_youtube", 20),
+                              audio_extra=f"afade=in:st=0:d={f},afade=out:st={max(T - f, 0):.2f}:d={f}")
         # legenda separada: sobe no YouTube como arquivo (não fica gravada na imagem)
         transcrever.srt(pal_preg, pasta / "pregacao_youtube.srt", mapear=mapa_y)
 
@@ -190,7 +202,7 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     if rev.get("cortes"):
         escolhidos = [{"s": _tempo(c["inicio"]), "e": _tempo(c["fim"]), "nota": "revisado",
                        "titulo": c.get("titulo", ""), "descricao": c.get("descricao", ""),
-                       "texto_tela": c.get("texto_tela", "")} for c in rev["cortes"]]
+                       "destaques": c.get("destaques", []), "referencia": c.get("referencia", "")} for c in rev["cortes"]]
     else:
         wav.exists() or transcrever.extrair_audio(video, wav)
         db, jan = transcrever.energia(str(wav))
@@ -199,10 +211,8 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
 
     for p in (pasta / "cortes").glob("*.mp4"):
         p.unlink()
-    # motion (templates Remotion em motion/): vertical SEM legenda gravada + JSON com as palavras
-    motion = bool(rev.get("motion", ct.get("motion", False)) or rev.get("cards"))
-    pasta_m = pasta / "cortes" / "motion"
-    if motion:
+    pasta_m = pasta / "cortes" / "motion"      # cards de frase: vídeo limpo + JSON pro template Remotion
+    if rev.get("cards"):
         pasta_m.mkdir(exist_ok=True)
         for p in pasta_m.glob("*"):
             p.unlink()
@@ -210,68 +220,42 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     ed_rev = rev.get("editada") or {}
     pregador = ed_rev.get("pregador") or pub.get("pregador", "")
     referencia = ed_rev.get("texto_base", "")
-    formato = rev.get("formato", ct["formato"])
+    ignorar = rev.get("ignorar", ct.get("ignorar")) or []
+    formatos = rev.get("formatos", ct.get("formatos", ["vertical"]))
+    pessoas = camera.Pessoas()
 
-    def vertical_de(c, nome, so_limpo=False):
-        """Renderiza um trecho vertical (com legenda gravada e/ou versão limpa). Devolve (mapa, palavras)."""
-        ws = [w for w in palavras if c["s"] - 0.05 <= w["s"] <= c["e"]]
-        ini, sub = editar.recortar(segs, c["s"], c["e"], ed["fps"])
-        if not ws or not sub:
-            return None, ws
-        mapa_c = editar.Mapa(sub, deslocamento=ini)
-        extra = {}
-        if formato == "pessoa":
-            libras = rev.get("libras", ct.get("libras"))
-            ignorar = list(rev.get("ignorar", ct.get("ignorar")) or []) + ([libras] if libras else [])
-            traj, iw, ih = enquadrar.trajetoria(video, ini, sub[-1][1] + 0.1, ed["fps"], ignorar)
-            cmds = tmp / f"{nome}.cmd"
-            cw, x0 = enquadrar.comandos(traj, iw, ih, mapa_c, ini, cmds)
-            # quadrinho de Libras só se pedido (cortes já têm legenda); a área segue ignorada no detector
-            pip = rev.get("libras_quadrinho", ct.get("libras_quadrinho", False))
-            extra = {"cmds": cmds, "cw": cw, "x0": x0, "libras": libras if pip else None}
-        saidas = []
-        if not so_limpo:
-            ass = tmp / f"{nome}.ass"
-            topo = c.get("texto_tela") or ct.get("marca", "")
-            vertical.gerar_ass(ws if rev.get("legenda", lg.get("ativa", True)) else [], mapa_c, ass,
-                               lg, formato, topo, mapa_c.total)
-            saidas.append((ass, pasta / "cortes" / f"{nome}.mp4"))
-        if motion:
-            ass_l = tmp / f"{nome}_limpo.ass"
-            vertical.gerar_ass([], mapa_c, ass_l, lg, formato, "", mapa_c.total)
-            saidas.append((ass_l, pasta_m / f"{nome}.mp4"))
-        for ass_x, destino in saidas:
-            editar.renderizar(video, sub, str(destino), ed,
-                              vertical.cadeia(formato, ass_x, ct.get("crop_x", 0.5), **extra),
-                              ss=ini, t=sub[-1][1] + 0.1)
-        return mapa_c, ws
+    def palavras_de(c):
+        return [w for w in palavras if c["s"] - 0.05 <= w["s"] <= c["e"]]
 
-    def palavras_no_corte(ws, mapa_c):
-        out = []
-        for w in ws:
-            s, e = mapa_c(w["s"]), mapa_c(w["e"])
-            if s is not None and e is not None:
-                out.append({"w": w["w"], "s": round(s, 3), "e": round(max(e, s + 0.05), 3)})
-        return out
+    def no_corte(ws, segs_c):
+        m = camera.mapa(segs_c)
+        return [{"w": w["w"], "s": round(m(w["s"]), 3), "e": round(max(m(w["e"]), m(w["s"]) + 0.05), 3)} for w in ws]
 
     linhas = []
     for n, c in enumerate(sorted(escolhidos, key=lambda x: x["s"]), 1):
-        ws0 = [w for w in palavras if c["s"] - 0.05 <= w["s"] <= c["e"]]
-        if not ws0:
+        ws = palavras_de(c)
+        if not ws:
             continue
-        texto = " ".join(w["w"] for w in ws0)
+        texto = " ".join(w["w"] for w in ws)
         nome = f"{n:02d}_{slug(c.get('titulo') or texto, 35)}"
-        print(f"== Corte {n}: {hms(c['s'])}–{hms(c['e'])}", flush=True)
-        mapa_c, ws = vertical_de(c, nome)
-        if mapa_c is None:
-            continue
-        if motion:
-            salvar_json({"template": "Corte", "video": f"{nome}.mp4", "duracao": round(mapa_c.total, 3),
-                         "palavras": palavras_no_corte(ws, mapa_c), "pregador": pregador,
-                         "referencia": c.get("referencia") or referencia}, pasta_m / f"{nome}.json")
+        for fmt in formatos:
+            arq = nome if fmt == "vertical" else f"{nome}_horizontal"
+            L, A = (1080, 1920) if fmt == "vertical" else (1920, 1080)
+
+            def fazer_ass(segs_c):
+                caminho = tmp / f"{arq}.ass"
+                extras = legenda.faixa(pregador, c.get("referencia") or referencia, L, A, topo=fmt == "vertical") \
+                    if ct.get("faixa", True) and pregador else []
+                legenda.gerar(no_corte(ws, segs_c) if rev.get("legenda", lg.get("ativa", True)) else [], caminho, lg,
+                              L, A, c.get("destaques"), extras, sum(b - a for a, b in segs_c))
+                return caminho
+
+            print(f"== Corte {n} ({fmt}): {hms(c['s'])}–{hms(c['e'])}", flush=True)
+            segs_c = camera.corte_de_fala(video, ws, c["s"], c["e"], pasta / "cortes" / f"{arq}.mp4", cfg, fmt,
+                                          fazer_ass, ignorar, pessoas)
         frase = re.split(r"(?<=[.!?])\s", texto)[0][:150]
         linhas.append({"arquivo": f"{nome}.mp4", "inicio": hms(c["s"]), "fim": hms(c["e"]),
-                       "duracao_s": round(mapa_c.total),
+                       "duracao_s": round(sum(b - a for a, b in segs_c)),
                        "titulo": c.get("titulo") or frase,
                        "descricao": (c.get("descricao") or frase) + f"\n\n{lg['hashtags']}",
                        "texto": texto})
@@ -279,14 +263,16 @@ def finalizar(video, pasta, cfg, revisao=None, youtube=True):
     # cards de frase (template Card): trecho curto em que o pregador fala a frase, vira fundo desfocado
     for n, k in enumerate(rev.get("cards", []), 1):
         c = {"s": _tempo(k["inicio"]), "e": _tempo(k["fim"])}
-        nome = f"card_{n:02d}_{slug(k.get('titulo') or 'frase', 30)}"
-        print(f"== Card {n}: {hms(c['s'])}–{hms(c['e'])}", flush=True)
-        mapa_c, ws = vertical_de(c, nome, so_limpo=True)
-        if mapa_c is None:
+        ws, nome = palavras_de(c), f"card_{n:02d}_{slug(k.get('titulo') or 'frase', 30)}"
+        if not ws:
             continue
-        salvar_json({"template": "Card", "video": f"{nome}.mp4", "inicio": 0, "fim": round(mapa_c.total, 3),
-                     "palavras": palavras_no_corte(ws, mapa_c), "autor": k.get("autor") or pregador,
-                     "referencia": k.get("referencia") or referencia}, pasta_m / f"{nome}.json")
+        print(f"== Card {n}: {hms(c['s'])}–{hms(c['e'])}", flush=True)
+        segs_c = camera.corte_de_fala(video, ws, c["s"], c["e"], pasta_m / f"{nome}.mp4", cfg, "vertical",
+                                      None, ignorar, pessoas)
+        salvar_json({"template": "Card", "video": f"{nome}.mp4", "inicio": 0,
+                     "fim": round(sum(b - a for a, b in segs_c), 3), "palavras": no_corte(ws, segs_c),
+                     "autor": k.get("autor") or pregador, "referencia": k.get("referencia") or referencia},
+                    pasta_m / f"{nome}.json")
 
     with open(pasta / "cortes" / "cortes.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=list(linhas[0]) if linhas else ["arquivo"], delimiter=";")
